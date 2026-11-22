@@ -50,7 +50,8 @@ namespace IWXMVM
         {
             internalGameInterface = gameInterface;
 
-            WindowsConsole::Open();
+            if (gameInterface->WantsConsoleWindow())
+                WindowsConsole::Open();
             Logger::Initialize();
 
             LOG_INFO("Loading {} {}", ModName(gameInterface->GetGame()), IWXMVM_VERSION);

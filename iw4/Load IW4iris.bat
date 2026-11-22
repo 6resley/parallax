@@ -1,0 +1,11 @@
+@echo off
+rem Loads IW4iris into a running IW4x (iw4x.exe). Start the game first and wait at its main menu.
+rem Private matches you host, demos and the menu only: never join a public lobby with it loaded.
+title IW4iris loader
+"%~dp0..\tools\bin\Win32\Release\iw4-injector.exe"
+if errorlevel 1 (
+    echo.
+    echo IW4iris was NOT loaded. The reason is above.
+)
+echo.
+pause

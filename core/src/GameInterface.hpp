@@ -68,6 +68,14 @@ namespace IWXMVM
             return {};
         }
 
+        // Whether the mod opens a console window of its own for its log, beside IWXMVM.log. A game played full screen
+        // by someone who isn't developing the mod says no: the window takes the focus from the game as it opens, and
+        // closing it closes the game.
+        virtual bool WantsConsoleWindow()
+        {
+            return true;
+        }
+
         virtual void ExecuteNewServerCommands() = 0;
         virtual void InstallHooksAndPatches() = 0;
         virtual void SetupEventListeners() = 0;
@@ -87,6 +95,14 @@ namespace IWXMVM
         virtual Types::GraphicsApi GetGraphicsApi()
         {
             return Types::GraphicsApi::D3D9;
+        }
+
+        // Whether core takes Direct3D 9's functions (the ones it hooks) from the game's own device rather than from a
+        // dummy device it creates. For a game run through DXVK (IW4x on the owner's PC), where a "null reference"
+        // dummy device is a real Vulkan device and a full-screen one at that.
+        virtual bool TakesD3D9FunctionsFromGameDevice()
+        {
+            return false;
         }
 
         virtual IDirect3DDevice9* GetGameDevicePtr() const = 0;

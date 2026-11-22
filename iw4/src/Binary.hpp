@@ -1,0 +1,93 @@
+#pragma once
+#include "StdInclude.hpp"
+#include "Addresses.hpp"
+#include "Structures.hpp"
+
+// Whether the process is the iw4x.exe the fixed addresses are for, and whether the game is somewhere the mod may run.
+// Nothing here logs: it is used before the logger is there too.
+
+namespace IWXMVM::IW4::Binary
+{
+    // Empty when the executable is the supported one, else what is different about it. Reads nothing outside the
+    // executable's own image, and nothing at the fixed addresses before the image is known to be where they expect it.
+    inline std::string Check()
+    {
+        const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(nullptr));
+        if (base != Addresses::ImageBase)
+            return std::format("the game's executable is loaded at {:X}, not at {:X}", base, Addresses::ImageBase);
+
+        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+        if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386)
+            return "the game's executable isn't 32-bit";
+
+        const auto entryPoint = base + nt->OptionalHeader.AddressOfEntryPoint;
+        if (entryPoint != Addresses::EntryPoint)
+            return std::format("the executable's entry point is {:X}, not {:X}", entryPoint, Addresses::EntryPoint);
+
+        if (nt->OptionalHeader.SizeOfImage < 0x1B00000)
+            return std::format("the executable's image is only {:X} bytes", nt->OptionalHeader.SizeOfImage);
+
+        static constexpr char NAME[] = "iw4mp_ceg.exe";
+        if (std::memcmp(reinterpret_cast<const void*>(Addresses::BinaryName), NAME, sizeof(NAME)) != 0)
+            return "the executable doesn't name itself iw4mp_ceg.exe";
+
+        // the first bytes of the functions the module calls or hooks, as they are in the supported executable with
+        // IW4x loaded
+        struct Prologue
+        {
+            const char* name;
+            std::uintptr_t address;
+            std::array<std::uint8_t, 5> bytes;
+        };
+        static constexpr Prologue PROLOGUES[] = {
+            {"Cbuf_AddText", Addresses::Cbuf_AddText, {0x6A, 0x21, 0xE8, 0xD9, 0x76}},
+            {"Dvar_FindVar", Addresses::Dvar_FindVar, {0x57, 0x8B, 0x7C, 0x24, 0x08}},
+            {"MainWndProc", Addresses::MainWndProc, {0x83, 0xEC, 0x38, 0x55, 0x56}},
+        };
+        for (const auto& prologue : PROLOGUES)
+        {
+            if (std::memcmp(reinterpret_cast<const void*>(prologue.address), prologue.bytes.data(),
+                            prologue.bytes.size()) != 0)
+            {
+                const auto found = reinterpret_cast<const std::uint8_t*>(prologue.address);
+                return std::format("{} at {:X} starts with {:02X} {:02X} {:02X} {:02X} {:02X}, which isn't the "
+                                   "supported game's (another build of IW4x, or something else has hooked it)",
+                                   prologue.name, prologue.address, found[0], found[1], found[2], found[3], found[4]);
+            }
+        }
+
+        return {};
+    }
+
+    // What the game is doing, as far as the offline rule goes
+    struct Session
+    {
+        Structures::connstate_t connectionState;
+        bool demoPlaying;
+        bool hostingServer;   // sv_running: a private match or a local server of this process
+        bool loopbackServer;  // connected to this process's own server
+
+        // Connected, or connecting, to someone else's server. The mod is for private matches the player hosts, demos
+        // and the menu only.
+        bool IsOnRemoteServer() const
+        {
+            return connectionState >= Structures::CA_CONNECTING && !demoPlaying && !hostingServer && !loopbackServer;
+        }
+    };
+
+    // Only once Check has returned empty
+    inline Session GetSession()
+    {
+        using Dvar_FindVar_t = Structures::dvar_t*(__cdecl*)(const char* name);
+        const auto sv_running = reinterpret_cast<Dvar_FindVar_t>(Addresses::Dvar_FindVar)("sv_running");
+        const auto connection = Structures::GetClientConnection();
+
+        Session session{};
+        session.connectionState = Structures::GetClientUIActive()->connectionState;
+        session.demoPlaying = connection->demoplaying != 0;
+        session.hostingServer = sv_running && sv_running->current.enabled;
+        session.loopbackServer = connection->serverAddress.type == Structures::NA_LOOPBACK;
+        return session;
+    }
+}  // namespace IWXMVM::IW4::Binary

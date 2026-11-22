@@ -14,6 +14,8 @@ namespace IWXMVM
         {
             case Types::Game::IW3:
                 return "IW3iris";
+            case Types::Game::IW4:
+                return "IW4iris";
             case Types::Game::IW5:
                 return "IW5iris";
             case Types::Game::T5:

@@ -675,8 +675,41 @@ namespace IWXMVM::D3D9
         }
     }
 
+    // The functions core hooks, read from the game's own device and the IDirect3D9 that made it (see
+    // GameInterface::TakesD3D9FunctionsFromGameDevice)
+    void TakeFunctionsFromGameDevice()
+    {
+        const auto gameDevice = Mod::GetGameInterface()->GetGameDevicePtr();
+        if (!gameDevice)
+        {
+            throw std::runtime_error("The game has no D3D9 device to take the functions from");
+        }
+
+        IDirect3D9* d3dObj = nullptr;
+        if (FAILED(gameDevice->GetDirect3D(&d3dObj)) || !d3dObj)
+        {
+            throw std::runtime_error("Failed to get the game's IDirect3D9");
+        }
+
+        memcpy(d3d9DeviceVTable, *(void**)gameDevice, 119 * sizeof(void*));
+        memcpy(d3d9VTable, *(void**)d3dObj, 17 * sizeof(void*));
+
+        LOG_DEBUG("Took the D3D9 functions from the game's device (EndScene {}, Reset {}, CreateDevice {})",
+                  d3d9DeviceVTable[42], d3d9DeviceVTable[16], d3d9VTable[16]);
+
+        CheckPresenceReshade();
+
+        d3dObj->Release();
+    }
+
     void CreateDummyDevice()
     {
+        if (Mod::GetGameInterface()->TakesD3D9FunctionsFromGameDevice())
+        {
+            TakeFunctionsFromGameDevice();
+            return;
+        }
+
         IDirect3D9* d3dObj = Direct3DCreate9(D3D_SDK_VERSION);
         if (!d3dObj)
         {
