@@ -6,15 +6,16 @@
 
 #include "Addresses.hpp"
 #include "Binary.hpp"
+#include "Demo.hpp"
 #include "Functions.hpp"
+#include "Hooks.hpp"
 #include "Structures.hpp"
 
 // Modern Warfare 2 (2009) multiplayer on the IW4x client.
 //
-// Milestone 2: the mod loads into iw4x.exe and shows its menu. Nothing of the game is hooked beyond what core hooks
-// itself (Direct3D 9 and the window procedure), every feature is reported unsupported, and a demo that plays is
-// reported as a game rather than a demo, so that core starts none of the demo machinery (cameras, timeline,
-// rewinding) the module has nothing behind yet. Milestone 3 adds the camera and demo playback.
+// Milestone 3: a demo that plays is the editor's. Its name, length and clock are known (Demo), the editor's cameras
+// have the view, the editor has the mouse while it is shown, and Pause and Speed hold and slow the demo (Hooks).
+// Rewinding, the visuals, bones and recording are later milestones: every feature is still reported unsupported.
 
 namespace IWXMVM::IW4
 {
@@ -78,7 +79,7 @@ namespace IWXMVM::IW4
 
         void InstallHooksAndPatches() final
         {
-            LOG_INFO("IW4: no game hooks or patches yet (milestone 2)");
+            Hooks::Install();
         }
 
         void SetupEventListeners() final
@@ -116,7 +117,37 @@ namespace IWXMVM::IW4
                 }
             });
 
-            LOG_INFO("IW4: event listeners set up (offline guard, state log)");
+            Events::RegisterListener(EventType::OnCameraChanged, Hooks::OnCameraChanged);
+
+            // The injector's --eject sets this event to take the mod out of the game while it runs, so a new build
+            // can be loaded without starting the game again
+            const auto ejectEventName = std::format("Local\\IW4iris-eject-{}", GetCurrentProcessId());
+            if (const auto ejectEvent = CreateEventA(nullptr, TRUE, FALSE, ejectEventName.c_str()))
+            {
+                // (the event of a build unloaded before is still there, and still set)
+                ResetEvent(ejectEvent);
+                Events::RegisterListener(EventType::OnFrame, [ejectEvent] {
+                    static bool ejecting = false;
+                    if (!ejecting && WaitForSingleObject(ejectEvent, 0) == WAIT_OBJECT_0)
+                    {
+                        ejecting = true;
+                        LOG_INFO("IW4: asked to unload by the injector");
+                        Mod::RequestEject();
+                    }
+                });
+            }
+            else
+            {
+                LOG_WARN("IW4: couldn't create {} (error {}): the injector can't unload the mod", ejectEventName,
+                         GetLastError());
+            }
+
+            LOG_INFO("IW4: event listeners set up (offline guard, state log, camera)");
+        }
+
+        void PrepareUnload() final
+        {
+            Hooks::PrepareUnload();
         }
 
         // ---- renderer and window -----------------------------------------------------------------------------------
@@ -137,22 +168,40 @@ namespace IWXMVM::IW4
             return *reinterpret_cast<IDirect3DDevice9**>(Addresses::D3D9DevicePointer);
         }
 
+        // The window procedure core hooks for the editor's input is the one the window really has: IW4x's handler,
+        // which the game's own (MainWndProc) only gets what IW4x doesn't answer from, and IW4x answers the mouse
+        // buttons. Hooked at the game's, the editor saw the keyboard and no click (2026-11-22). The address is
+        // worked out once, as core unhooks by it too.
         uintptr_t GetWndProc() final
         {
-            return Addresses::MainWndProc;
+            static const uintptr_t wndProc = [] {
+                const auto registered = *reinterpret_cast<const uintptr_t*>(Addresses::WndProcPointer);
+
+                HMODULE module = nullptr;
+                char modulePath[MAX_PATH]{};
+                if (registered && registered != Addresses::MainWndProc &&
+                    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       reinterpret_cast<const char*>(registered), &module) &&
+                    GetModuleFileNameA(module, modulePath, MAX_PATH))
+                {
+                    LOG_INFO("IW4: the window's procedure is at {:X}, in {}", registered, modulePath);
+                    return registered;
+                }
+
+                LOG_WARN("IW4: the window procedure the game registers ({:X}) isn't IW4x's handler; hooking the "
+                         "game's own at {:X}",
+                         registered, Addresses::MainWndProc);
+                return static_cast<uintptr_t>(Addresses::MainWndProc);
+            }();
+            return wndProc;
         }
 
-        // Not yet: the game keeps reading the mouse while the editor has it. At the menu both see the cursor, which
-        // is enough to click through the editor; in a match the game re-centres it (milestone 3 stops that).
+        // While the editor is shown the mouse is its own: the game gets neither its movement nor its buttons, so its
+        // view doesn't turn and its menus aren't clicked through the editor (F1 hides the editor to use them)
         void SetMouseMode(Types::MouseMode mode) final
         {
-            static std::optional<Types::MouseMode> last;
-            if (last != mode)
-            {
-                LOG_DEBUG("IW4: mouse mode {} asked for (not applied to the game yet)",
-                          mode == Types::MouseMode::Capture ? "Capture" : "Passthrough");
-                last = mode;
-            }
+            Hooks::SetMouseMode(mode);
         }
 
         // Core restarts the renderer after hooking Direct3D 9 so that the game makes its device again through core's
@@ -164,16 +213,24 @@ namespace IWXMVM::IW4
 
         // ---- game state --------------------------------------------------------------------------------------------
 
-        // A demo is reported as a game for now (see the top of the file)
+        // In a demo from its first snapshot on, when its name, length and clock are known (Demo::IsActive): core
+        // reads all three as soon as it is told a demo plays
         Types::GameState GetGameState() final
         {
-            const auto connectionState = Structures::GetClientUIActive()->connectionState;
-            return connectionState == Structures::CA_ACTIVE ? Types::GameState::InGame : Types::GameState::MainMenu;
+            if (Structures::GetClientUIActive()->connectionState != Structures::CA_ACTIVE)
+                return Types::GameState::MainMenu;
+            return Demo::IsActive() ? Types::GameState::InDemo : Types::GameState::InGame;
         }
 
         bool IsPlayingDemo() final
         {
-            return false;
+            return Structures::GetClientConnection()->demoplaying != 0;
+        }
+
+        // reading it at the menu: from the demo command until the demo's first snapshot
+        std::optional<bool> IsReadingDemo() final
+        {
+            return Structures::GetClientConnection()->demoplaying != 0 && !Demo::IsActive();
         }
 
         bool IsConsoleOpen() final
@@ -205,9 +262,9 @@ namespace IWXMVM::IW4
             return dvar;
         }
 
-        // ---- demos (milestone 3) -----------------------------------------------------------------------------------
+        // ---- demos -------------------------------------------------------------------------------------------------
 
-        // IW4x keeps the player's demos in userraw\demos
+        // IW4x keeps the player's demos in userraw\demos, and a mod's in the mod's own demos folder
         std::string_view GetDemoExtension() final
         {
             return {".dm_13"};
@@ -215,19 +272,83 @@ namespace IWXMVM::IW4
 
         Types::DemoInfo GetDemoInfo() final
         {
-            return Types::DemoInfo{};
+            return Demo::GetInfo();
         }
 
+        // The game's "demo" command plays a demo by name from the demo folders it reads (Demo::GetDemoFolders). A
+        // demo anywhere else is copied into userraw\demos\IWXTMP first, with the .json IW4x keeps its length in. A
+        // demo in the folder of a mod that isn't loaded is refused: it needs the mod's files, and the game is left to
+        // the player to switch.
         void PlayDemo(std::filesystem::path demoPath) final
         {
-            LOG_WARN("IW4: asked to play {}, which this build can't yet", demoPath.string());
+            playDemoError.clear();
+            try
+            {
+                LOG_INFO("IW4 demo: asked to play {}", demoPath.string());
+
+                std::error_code ignored;
+                if (!std::filesystem::is_regular_file(demoPath, ignored))
+                {
+                    playDemoError = "the file isn't there";
+                    return;
+                }
+
+                const auto stem = demoPath.stem().string();
+                const auto parent = std::filesystem::weakly_canonical(demoPath.parent_path());
+                const auto folders = Demo::GetDemoFolders();
+                for (const auto& folder : folders)
+                {
+                    if (std::filesystem::weakly_canonical(folder) == parent)
+                    {
+                        Functions::Cbuf_AddText(std::format(R"(demo "{}")", stem));
+                        return;
+                    }
+                }
+
+                // <game>\mods\<name>\demos
+                const auto game = std::filesystem::weakly_canonical(PathUtils::GetCurrentGameDirectory());
+                if (_stricmp(parent.filename().string().c_str(), "demos") == 0 &&
+                    std::filesystem::weakly_canonical(parent.parent_path().parent_path()) == game / "mods")
+                {
+                    const auto mod = parent.parent_path().filename().string();
+                    playDemoError = std::format("it was recorded with the mod {0}, which isn't loaded. Load {0} from "
+                                                "the game's Mods menu, then load IW4iris again",
+                                                mod);
+                    LOG_WARN("IW4 demo: not playing {}: {}", demoPath.filename().string(), playDemoError);
+                    return;
+                }
+
+                const auto tempFolder = folders.front() / DEMO_TEMP_DIRECTORY;
+                std::filesystem::create_directories(tempFolder);
+                const auto target = tempFolder / demoPath.filename();
+                std::filesystem::copy_file(demoPath, target, std::filesystem::copy_options::overwrite_existing);
+
+                auto metadata = demoPath;
+                metadata += ".json";
+                if (std::filesystem::is_regular_file(metadata, ignored))
+                {
+                    auto targetMetadata = target;
+                    targetMetadata += ".json";
+                    std::filesystem::copy_file(metadata, targetMetadata,
+                                               std::filesystem::copy_options::overwrite_existing);
+                }
+
+                LOG_INFO("IW4 demo: copied to {}", target.string());
+                Functions::Cbuf_AddText(std::format(R"(demo "{}/{}")", DEMO_TEMP_DIRECTORY, stem));
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("IW4 demo: failed to play {}: {}", demoPath.string(), e.what());
+                playDemoError = e.what();
+            }
         }
 
         std::string GetPlayDemoError() final
         {
-            return "IW4iris can't play demos yet (that comes with the next milestone)";
+            return playDemoError;
         }
 
+        // not yet: going back in a demo comes with the timeline's milestone
         bool CanRewind() final
         {
             return false;
@@ -245,8 +366,9 @@ namespace IWXMVM::IW4
         {
         }
 
-        // Scratch memory, never the game's: core's rewinding and skipping write through these addresses, and the
-        // module has none of the game's to give yet (CanRewind is false)
+        // The client's clock (cls.realtime) is the game's: core skips a demo forward by moving it on, and the demo
+        // catches up. The rest is scratch memory, never the game's: only core's rewinding writes through those, and
+        // the module has none of the game's to give yet (CanRewind is false).
         Types::PlaybackData GetPlaybackDataAddresses() const final
         {
             static std::int32_t scratch[16]{};
@@ -256,7 +378,7 @@ namespace IWXMVM::IW4
             data.cl = {at(0), at(1), at(2), at(3)};
             data.clc = {at(4), at(5), {at(6), 0}, 0};
             data.cgs = {at(7)};
-            data.cls = {at(8)};
+            data.cls = {reinterpret_cast<uintptr_t>(Structures::GetRealtime())};
             data.s_compassActors = {at(9), 0};
             data.teamChatMsgs = {at(10), 0};
             data.cg_entities = {at(11), 0};
@@ -355,5 +477,9 @@ namespace IWXMVM::IW4
         {
             return {};
         }
+
+       private:
+        // why the last PlayDemo sent the game no demo command, empty when it sent one
+        std::string playDemoError;
     };
 }  // namespace IWXMVM::IW4

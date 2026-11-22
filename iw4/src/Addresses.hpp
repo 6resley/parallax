@@ -25,6 +25,10 @@ namespace IWXMVM::IW4::Addresses
     // The game's own window procedure. IW4x puts its handler in the window class (the pointer at 0x64D298), which
     // passes what it doesn't handle itself on to this one (Components::Window::MessageHandler).
     constexpr std::uintptr_t MainWndProc = 0x4731F0;
+    // Where the game's code holds the window procedure it registers its window class with (an instruction's
+    // operand). IW4x writes its own handler's address here (Utils::Hook::Set(0x64D298, Window::MessageHandler)),
+    // which answers the mouse buttons and raw input itself and never passes those on to MainWndProc.
+    constexpr std::uintptr_t WndProcPointer = 0x64D298;
     // WinVars_t g_wv, with the game's window at +8
     constexpr std::uintptr_t WinVars = 0x64A3AC8;
 
@@ -35,12 +39,31 @@ namespace IWXMVM::IW4::Addresses
     // dvar_t* Dvar_FindVar(const char* name), cdecl
     constexpr std::uintptr_t Dvar_FindVar = 0x4D5390;
 
+    // ---- functions the module hooks --------------------------------------------------------------------------------
+    // Not in the IW4x client's source: found in the executable on 2026-11-22 from what they read and write.
+
+    // Builds the frame's view (cg.refdef) from the player's. The local client number comes in edi and nothing on the
+    // stack; its one caller is CG_DrawActiveFrame, at 0x486D26.
+    constexpr std::uintptr_t CG_CalcViewValues = 0x59A1E0;
+    // int Com_TimeScaleMsec(int msec), cdecl: the frame's time after the timescale, which the server's and the client's
+    // frames then take. Its one caller is Com_Frame_Try_Block_Function, at 0x47DF84.
+    constexpr std::uintptr_t Com_TimeScaleMsec = 0x60B380;
+    // int CL_MouseEvent(int x, int y, int dx, int dy), cdecl (Game::CL_MouseEvent in the IW4x client): every mouse
+    // movement, raw input's or not; returns whether the game wants the cursor kept in the middle of its window
+    constexpr std::uintptr_t CL_MouseEvent = 0x4D7C50;
+    // void IN_MouseEvent(int buttons), cdecl (Game::IN_MouseEvent): the mouse buttons held now, as bits
+    constexpr std::uintptr_t IN_MouseEvent = 0x4C84D0;
+
     // ---- client state ----------------------------------------------------------------------------------------------
 
     // clientUIActive_t clientUIActives[1]
     constexpr std::uintptr_t ClientUIActives = 0xB2BB88;
     // clientConnection_t clientConnections[1]
     constexpr std::uintptr_t ClientConnections = 0xA1E878;
-    // cg_s cgArray[1], for milestone 3: refdef at +0x6A778, refdefViewAngles at +0x6E6D8
+    // clientActive_t clients[1]
+    constexpr std::uintptr_t ClientActive = 0xB2C698;
+    // clientStatic_t cls
+    constexpr std::uintptr_t ClientStatic = 0xA7FE90;
+    // cg_s cgArray[1]
     constexpr std::uintptr_t ClientGlobals = 0x7F0F78;
 }  // namespace IWXMVM::IW4::Addresses

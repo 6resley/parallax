@@ -44,6 +44,10 @@ namespace IWXMVM::IW4::Binary
             {"Cbuf_AddText", Addresses::Cbuf_AddText, {0x6A, 0x21, 0xE8, 0xD9, 0x76}},
             {"Dvar_FindVar", Addresses::Dvar_FindVar, {0x57, 0x8B, 0x7C, 0x24, 0x08}},
             {"MainWndProc", Addresses::MainWndProc, {0x83, 0xEC, 0x38, 0x55, 0x56}},
+            {"CG_CalcViewValues", Addresses::CG_CalcViewValues, {0xD9, 0xEE, 0x83, 0xEC, 0x14}},
+            {"Com_TimeScaleMsec", Addresses::Com_TimeScaleMsec, {0x51, 0x8B, 0x54, 0x24, 0x08}},
+            {"CL_MouseEvent", Addresses::CL_MouseEvent, {0xF6, 0x05, 0x38, 0xC5, 0xB2}},
+            {"IN_MouseEvent", Addresses::IN_MouseEvent, {0x80, 0x3D, 0x4D, 0xD6, 0x49}},
         };
         for (const auto& prologue : PROLOGUES)
         {

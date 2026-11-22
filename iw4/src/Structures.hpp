@@ -150,6 +150,81 @@ namespace IWXMVM::IW4::Structures
     };
     static_assert(offsetof(WinVars_t, hWnd) == 0x8);
 
+    // clientActive_t, as far as the module reads it: the demo's clock. After a bool and an int comes the latest
+    // snapshot (clSnapshot_t, 0x314C bytes, a playerState_s of 0x311C first), then a bool and the time.
+    namespace ClientActiveOffsets
+    {
+        constexpr std::uintptr_t SnapServerTime = 0x8 + 0x311C + 0x8;  // cl.snap.serverTime
+        constexpr std::uintptr_t ServerTime = 0x8 + 0x314C + 0x4;      // cl.serverTime
+    }  // namespace ClientActiveOffsets
+    static_assert(ClientActiveOffsets::SnapServerTime == 0x312C);
+    static_assert(ClientActiveOffsets::ServerTime == 0x3158);
+
+    // clientStatic_t: quit, hunkUsersStarted, servername[256], rendererStarted, soundStarted, uiStarted, frametime,
+    // frametime_base, then realtime
+    namespace ClientStaticOffsets
+    {
+        constexpr std::uintptr_t Realtime = 0x11C;
+    }  // namespace ClientStaticOffsets
+
+    struct RefdefView
+    {
+        float tanHalfFovX;
+        float tanHalfFovY;
+        float org[3];
+        float axis[3][3];
+        float zNear;
+    };
+
+    // refdef_t, its start: the rest (depth of field, film, lights) is for later milestones
+    struct refdef_t
+    {
+        std::uint32_t x;
+        std::uint32_t y;
+        std::uint32_t width;
+        std::uint32_t height;
+        RefdefView view;
+        float viewOffset[3];
+        std::int32_t time;
+    };
+    static_assert(offsetof(refdef_t, view) == 0x10);
+    static_assert(offsetof(RefdefView, org) == 0x8);
+    static_assert(offsetof(RefdefView, axis) == 0x14);
+
+    // cg_s (0xFD540 bytes), by offset
+    namespace ClientGlobalsOffsets
+    {
+        constexpr std::uintptr_t Time = 0x6A758;
+        constexpr std::uintptr_t Refdef = 0x6A778;
+        constexpr std::uintptr_t RefdefViewAngles = 0x6E6D8;
+    }  // namespace ClientGlobalsOffsets
+
+    inline refdef_t* GetRefdef()
+    {
+        return reinterpret_cast<refdef_t*>(Addresses::ClientGlobals + ClientGlobalsOffsets::Refdef);
+    }
+
+    inline float* GetRefdefViewAngles()
+    {
+        return reinterpret_cast<float*>(Addresses::ClientGlobals + ClientGlobalsOffsets::RefdefViewAngles);
+    }
+
+    // the time of the demo the client shows (cl.serverTime) and of its latest snapshot
+    inline std::int32_t GetServerTime()
+    {
+        return *reinterpret_cast<std::int32_t*>(Addresses::ClientActive + ClientActiveOffsets::ServerTime);
+    }
+
+    inline std::int32_t GetSnapServerTime()
+    {
+        return *reinterpret_cast<std::int32_t*>(Addresses::ClientActive + ClientActiveOffsets::SnapServerTime);
+    }
+
+    inline std::int32_t* GetRealtime()
+    {
+        return reinterpret_cast<std::int32_t*>(Addresses::ClientStatic + ClientStaticOffsets::Realtime);
+    }
+
     inline clientUIActive_t* GetClientUIActive()
     {
         return reinterpret_cast<clientUIActive_t*>(Addresses::ClientUIActives);

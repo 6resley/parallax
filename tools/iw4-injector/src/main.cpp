@@ -200,8 +200,66 @@ namespace
         return true;
     }
 
+    // Asks the mod to take itself out of the game (it watches a named event, see IW4Interface::SetupEventListeners)
+    // and waits until the DLL is gone
+    int Eject()
+    {
+        const HWND window = FindGameWindow();
+        if (!window)
+        {
+            std::printf("IW4x isn't running.\n");
+            return 1;
+        }
+        DWORD processId = 0;
+        GetWindowThreadProcessId(window, &processId);
+        const HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, processId);
+        if (!process)
+        {
+            std::printf("Could not open the game's process (error %lu).\n", GetLastError());
+            return 1;
+        }
+        if (!IsModuleLoaded(process, DLL_NAME))
+        {
+            std::printf("IW4iris isn't loaded in the game.\n");
+            return 0;
+        }
+
+        const auto name = "Local\\IW4iris-eject-" + std::to_string(processId);
+        const HANDLE event = OpenEventA(EVENT_MODIFY_STATE, FALSE, name.c_str());
+        if (!event)
+        {
+            std::printf("This build of IW4iris can't be unloaded from outside (error %lu). Close the game instead.\n",
+                        GetLastError());
+            return 1;
+        }
+        SetEvent(event);
+        CloseHandle(event);
+
+        std::printf("Asked IW4iris to unload...\n");
+        for (int i = 0; i < 80; ++i)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0)
+            {
+                std::printf("The game closed.\n");
+                return 1;
+            }
+            if (!IsModuleLoaded(process, DLL_NAME))
+            {
+                std::printf("IW4iris is out of the game.\n");
+                return 0;
+            }
+        }
+        std::printf("IW4iris is still loaded after 20 seconds. The game has to be showing frames (not minimised) "
+                    "for it to unload.\n");
+        return 1;
+    }
+
     int Run(int argc, wchar_t** argv)
     {
+        if (argc >= 2 && std::wstring(argv[1]) == L"--eject")
+            return Eject();
+
         std::filesystem::path dllPath;
         if (argc >= 2)
         {
