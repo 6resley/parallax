@@ -3,6 +3,7 @@
 #include "GameInterface.hpp"
 #include "Events.hpp"
 #include "Mod.hpp"
+#include "Components/BoneCameraLogic.hpp"
 #include "Components/DemoModLogic.hpp"
 
 #include "Addresses.hpp"
@@ -673,6 +674,7 @@ namespace IWXMVM::IW4
             const char* bone;
             glm::vec3 offset;
             bool facesBack;  // turned half round, to look back along the bone
+            glm::vec3 rotation{0.0f};  // then pitch, yaw and roll from there, in degrees (as the editor's Rotation)
         };
         static constexpr std::array<MadeUpBone, 2> MADE_UP_BONES = {{
             // On the barrel at the muzzle, a little above it, turned round to look back along the gun at the player
@@ -681,7 +683,8 @@ namespace IWXMVM::IW4
             // offset was 12.8 -5.8 -1.8 from the first guess of 2 0 2.5, in the turned-round axes.)
             {"Barrel cam", "tag_flash", {-10.8f, 5.8f, 0.7f}, true},
             // A helmet camera: on top of the head, forward of the hat's brim, looking where the player looks
-            {"Head cam", "tag_eye", {5.0f, 0.0f, 8.0f}, false},
+            // (placed by the owner in the game, 2026-11-23, on j_head: its saved offset and rotation, as they are)
+            {"Head cam", "j_head", {2.5f, 4.8f, 0.0f}, false, {0.5f, 67.0f, 90.0f}},
         }};
 
         Types::BoneData GetBoneData(int32_t entityId, const std::string& name) final
@@ -700,6 +703,8 @@ namespace IWXMVM::IW4
                     bone.rotation[0] = -bone.rotation[0];
                     bone.rotation[1] = -bone.rotation[1];
                 }
+                if (madeUp.rotation != glm::vec3(0.0f))
+                    bone.rotation = bone.rotation * Components::BoneCameraLogic::AnglesToAxes(madeUp.rotation);
                 return bone;
             }
             Types::BoneData none{};
