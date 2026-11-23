@@ -118,6 +118,7 @@ namespace IWXMVM::IW4
             });
 
             Events::RegisterListener(EventType::OnCameraChanged, Hooks::OnCameraChanged);
+            Events::RegisterListener(EventType::OnFrame, Hooks::OnEditorFrame);
 
             // The injector's --eject sets this event to take the mod out of the game while it runs, so a new build
             // can be loaded without starting the game again

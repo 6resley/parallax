@@ -3,6 +3,7 @@
 
 #include "Mod.hpp"
 #include "Components/CameraManager.hpp"
+#include "Components/KeyframeManager.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Rewinding.hpp"
 #include "Utilities/HookManager.hpp"
@@ -157,6 +158,34 @@ namespace IWXMVM::IW4::Hooks
     // what the last frame's view was, logged when the camera changes hands
     std::atomic<bool> viewOverridden = false;
 
+    // The thread the editor's frames run on (core's OnFrame, from the hook on EndScene), against the game's main
+    // thread, which builds the frames
+    std::atomic<DWORD> editorThreadId = 0;
+
+    void OnEditorFrame()
+    {
+        const auto thread = GetCurrentThreadId();
+        if (editorThreadId.exchange(thread) != thread)
+        {
+            const auto r_smp_backend = Functions::FindDvar("r_smp_backend");
+            LOG_DEBUG("IW4 threads: the editor's frames run on thread {} (r_smp_backend {})", thread,
+                      r_smp_backend ? (r_smp_backend->current.enabled ? "on" : "off") : "missing");
+        }
+    }
+
+    bool EditorRunsOnThisThread()
+    {
+        static std::optional<bool> last;
+        const bool same = editorThreadId.load() == GetCurrentThreadId();
+        if (last != same)
+        {
+            LOG_DEBUG("IW4 threads: the game builds its frames on thread {}, {} the editor's", GetCurrentThreadId(),
+                      same ? "which is" : "which is not");
+            last = same;
+        }
+        return same;
+    }
+
     // Right after the game has built the frame's view. Everything that draws the frame reads the view from cg.refdef
     // after this (the effects' camera, the sound's listener, what the renderer is given), so the editor's camera is
     // written here, and the game's own view is read here for the cameras that follow the game.
@@ -181,6 +210,25 @@ namespace IWXMVM::IW4::Hooks
             if (viewOverridden.exchange(false))
                 LOG_DEBUG("IW4 view: back to the game's own view");
             return;
+        }
+
+        // The dolly camera follows the campath in the editor's own frame (DollyCamera::Update), which comes after the
+        // game has built this one: its place is then the frame before's, a frame late against the demo. So the
+        // campath is taken here at this frame's own tick, when the editor's frames run on this thread too (the
+        // renderer's own thread is off, r_smp_backend 0, which core sets): the keyframes are then not being edited
+        // while they are read.
+        if (camera->GetMode() == Components::Camera::Mode::Dolly && EditorRunsOnThisThread() &&
+            !Components::Rewinding::IsRewinding())
+        {
+            auto& keyframeManager = Components::KeyframeManager::Get();
+            const auto& property = keyframeManager.GetProperty(Types::KeyframeablePropertyType::CampathCamera);
+            if (!keyframeManager.GetKeyframes(property).empty())
+            {
+                const auto value = keyframeManager.Interpolate(property, Components::Playback::GetTimelineTick());
+                camera->GetPosition() = value.cameraData.position;
+                camera->GetRotation() = value.cameraData.rotation;
+                camera->GetFov() = value.cameraData.fov;
+            }
         }
 
         const auto position = camera->GetPosition();
