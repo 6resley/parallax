@@ -102,6 +102,9 @@ namespace IWXMVM::Components
         Prores422HQ,
         Prores422,
         Prores422LT,
+        // An .mp4 any player opens, a fraction of ProRes's size (about a hundredth of 4444's): for looking at a
+        // recording and for editors that take it. Last, so the others keep their numbers.
+        H264,
 
         Count
     };

@@ -209,7 +209,9 @@ namespace IWXMVM::Components::Rewinding
             const auto step = Mod::GetGameInterface()->GetDemoSkipStep();
             if (step > 0 && remaining > step)
             {
-                Components::Playback::SkipDemoForward(step);
+                // (not through SkipDemoForward, which logs each one: hundreds of lines a seek, written as they come)
+                auto realtime = reinterpret_cast<int32_t*>(addresses.cls.realtime);
+                *realtime = *realtime + step;
                 return true;
             }
             Components::Playback::SkipDemoForward(remaining);

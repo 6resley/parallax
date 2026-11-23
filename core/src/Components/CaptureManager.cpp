@@ -64,6 +64,8 @@ namespace IWXMVM::Components
                 return "Prores 422";
             case VideoCodec::Prores422LT:
                 return "Prores 422 LT";
+            case VideoCodec::H264:
+                return "H.264 (MP4, small)";
             default:
                 return "Unknown Video Codec";
         }
@@ -141,10 +143,12 @@ namespace IWXMVM::Components
         captureSettings = {
             0,
             0,
-            OutputFormat::Video, 
-            VideoCodec::Prores4444,
+            OutputFormat::Video,
+            // (IW4's first user asked for files a player opens: H.264 at 125 fps there, ProRes at 250 as before
+            // elsewhere)
+            Mod::GetGameInterface()->GetGame() == Types::Game::IW4 ? VideoCodec::H264 : VideoCodec::Prores4444,
             gameResolution,
-            250
+            Mod::GetGameInterface()->GetGame() == Types::Game::IW4 ? 125 : 250
         };
 
         auto& outputDirectory = PreferencesConfiguration::Get().captureOutputDirectory;
@@ -777,6 +781,27 @@ namespace IWXMVM::Components
                     PassFileStem(captureSettings, passIndex, "_"));
             case OutputFormat::Video:
             {
+                // H.264 in an .mp4: visually lossless at this quality (crf 16), 4:2:0 so that every player and editor
+                // opens it
+                if (captureSettings.videoCodec.value() == VideoCodec::H264)
+                {
+                    const auto stem = PassFileStem(captureSettings, passIndex, " ");
+                    std::string filename = stem + ".mp4";
+                    auto i = 0;
+                    while (std::filesystem::exists(outputDirectory / filename))
+                    {
+                        filename = std::format("{}({}).mp4", stem, ++i);
+                    }
+
+                    // (4:2:0 needs even sizes)
+                    return std::format(
+                        "{} -f rawvideo -pix_fmt {} -s {}x{} -r {} -i - -c:v libx264 -preset veryfast -crf 16 "
+                        "-pix_fmt yuv420p -vf scale={}:{} -movflags +faststart -y \"{}\\{}\" 2>&1",
+                        shortPath, GetInputPixelFormat(), screenDimensions.width, screenDimensions.height,
+                        captureSettings.framerate, captureSettings.resolution.width & ~1,
+                        captureSettings.resolution.height & ~1, outputDirectory.string(), filename);
+                }
+
                 std::int32_t profile = 0;
                 const char* pixelFormat = nullptr;
                 switch (captureSettings.videoCodec.value())
