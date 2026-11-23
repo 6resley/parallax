@@ -18,6 +18,9 @@
 #include "SeekPicture.hpp"
 #include "Structures.hpp"
 
+#include <filesystem>
+#include <fstream>
+
 namespace IWXMVM::IW4::Hooks
 {
     namespace RawMouse
@@ -74,10 +77,45 @@ namespace IWXMVM::IW4::Hooks
         return mainThreadFrames;
     }
 
+    // For testing without anyone at the game: a file "iris\play-demo.txt" in the game's folder with a demo's name in it
+    // has the game play that demo (its "demo" command, nothing else), once: the file is deleted as it is read.
+    void CheckPlayDemoFile()
+    {
+        static int framesUntilCheck = 0;
+        if (--framesUntilCheck > 0)
+            return;
+        framesUntilCheck = 250;
+
+        char exe[MAX_PATH]{};
+        GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        const auto file = std::filesystem::path(exe).parent_path() / "iris" / "play-demo.txt";
+        std::error_code error;
+        if (!std::filesystem::exists(file, error))
+            return;
+        std::string name;
+        {
+            std::ifstream stream(file);
+            std::getline(stream, name);
+        }
+        std::filesystem::remove(file, error);
+        const bool plain = !name.empty() && name.size() < 64 && std::ranges::all_of(name, [](unsigned char c) {
+            return std::isalnum(c) || c == '_' || c == '-';
+        });
+        if (!plain)
+        {
+            LOG_WARN("IW4 test: play-demo.txt doesn't hold a plain demo name");
+            return;
+        }
+        LOG_INFO("IW4 test: play-demo.txt asks for demo \"{}\"", name);
+        Functions::Cbuf_AddText(std::format("demo \"{}\"", name));
+    }
+
     std::int32_t __cdecl Com_TimeScaleMsec_Hook(std::int32_t msec)
     {
         // the game's main thread, once a frame
         ++mainThreadFrames;
+        if (!unloading)
+            CheckPlayDemoFile();
         Demo::OnMainThreadFrame();
         RawMouse::OnMainThreadFrame();
         Props::OnMainThreadFrame(Demo::IsActive());

@@ -8,6 +8,10 @@
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
+#include "Structures.hpp"
+
+#include <filesystem>
+#include <fstream>
 
 namespace IWXMVM::IW4::Props
 {
@@ -408,6 +412,95 @@ namespace IWXMVM::IW4::Props
                 released = true;
         }
 
+        // ---- self-test ----------------------------------------------------------------------------------------------
+        // For testing without anyone at the game: while a demo plays, a file "iris\props-selftest.txt" in the game's
+        // folder (a part of a model's name in it, or nothing) has one prop made, put on what the camera looks at and
+        // drawn for a few seconds, each step logged. The file is deleted as the test starts, so it runs once.
+        namespace SelfTest
+        {
+            constexpr std::uint32_t TEST_ID = 0xFFFFFFF0;
+            constexpr int FRAMES = 600;
+            int framesLeft = 0;
+            int framesUntilCheck = 0;
+            std::string model;
+            glm::vec3 point{};
+
+            std::filesystem::path GetFile()
+            {
+                char exe[MAX_PATH]{};
+                GetModuleFileNameA(nullptr, exe, MAX_PATH);
+                return std::filesystem::path(exe).parent_path() / "iris" / "props-selftest.txt";
+            }
+
+            void Start()
+            {
+                std::error_code error;
+                const auto file = GetFile();
+                if (!std::filesystem::exists(file, error))
+                    return;
+                std::string wanted;
+                {
+                    std::ifstream stream(file);
+                    std::getline(stream, wanted);
+                }
+                std::filesystem::remove(file, error);
+                while (!wanted.empty() && std::isspace(static_cast<unsigned char>(wanted.back())))
+                    wanted.pop_back();
+                if (wanted.empty())
+                    wanted = "barrel";
+
+                const auto found =
+                    std::ranges::find_if(models, [&](const auto& entry) { return entry.first.find(wanted) != std::string::npos; });
+                if (found == models.end())
+                {
+                    LOG_WARN("IW4 props self-test: no loaded model has \"{}\" in its name", wanted);
+                    return;
+                }
+                model = found->first;
+
+                const auto refdef = Structures::GetRefdef();
+                const glm::vec3 origin(refdef->view.org[0], refdef->view.org[1], refdef->view.org[2]);
+                const glm::vec3 forward(refdef->view.axis[0][0], refdef->view.axis[0][1], refdef->view.axis[0][2]);
+                LOG_INFO("IW4 props self-test: \"{}\", looking from {:.0f} {:.0f} {:.0f} along {:.2f} {:.2f} {:.2f}", model,
+                         origin.x, origin.y, origin.z, forward.x, forward.y, forward.z);
+                CrashLog::SetNote("props self-test: tracing from the camera");
+                const auto ground = FindGround(origin, forward);
+                if (!ground)
+                {
+                    LOG_WARN("IW4 props self-test: no ground found");
+                    return;
+                }
+                point = *ground;
+                LOG_INFO("IW4 props self-test: the ground is at {:.0f} {:.0f} {:.0f} ({:.0f} units from the camera)",
+                         point.x, point.y, point.z, glm::distance(origin, point));
+                framesLeft = FRAMES;
+            }
+
+            // (before EndFrame, which frees what wasn't drawn this frame)
+            void OnView()
+            {
+                if (framesLeft == 0)
+                {
+                    if (--framesUntilCheck > 0)
+                        return;
+                    framesUntilCheck = 125;
+                    Start();
+                    if (framesLeft == 0)
+                        return;
+                }
+                Draw(TEST_ID, model, point, glm::vec3(0.0f));
+                const auto found = drawn.find(TEST_ID);
+                if (framesLeft == FRAMES)
+                    LOG_INFO("IW4 props self-test: first frame {} (scene now has {} model objects and {} rigid models)",
+                             found != drawn.end() ? "added to the scene" : "NOT drawn",
+                             *reinterpret_cast<std::int32_t*>(Addresses::SceneDObjCount),
+                             *reinterpret_cast<std::int32_t*>(Addresses::SceneModelCount));
+                if (--framesLeft == 0)
+                    LOG_INFO("IW4 props self-test: done after {} frames, {}", FRAMES,
+                             found != drawn.end() ? "the prop was still drawn; letting it go" : "the prop was gone");
+            }
+        }  // namespace SelfTest
+
         void ForgetMap()
         {
             // (the game frees every model object itself as it leaves a map: only ours that are still there are freed)
@@ -447,6 +540,7 @@ namespace IWXMVM::IW4::Props
         }
 
         DrawPlacedProps();
+        SelfTest::OnView();
         EndFrame();
         CrashLog::SetNote("a demo plays");
     }

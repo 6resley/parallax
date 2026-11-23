@@ -122,6 +122,9 @@ namespace IWXMVM::IW4::Addresses
     // (0x586152). The scene is cleared for the frame by 0x50EDD0, which CG_DrawActiveFrame calls at 0x486976, before
     // CG_CalcViewValues.
     constexpr std::uintptr_t R_AddDObjToScene = 0x50B700;
+    // int scene.sceneDObjCount and scene.sceneModelCount: what the frame's scene holds so far
+    constexpr std::uintptr_t SceneDObjCount = 0x69A6698;
+    constexpr std::uintptr_t SceneModelCount = 0x69B6870;
     // void CG_LocationalTrace(trace_t* results, const float* start, const float* end, int passEntityNum,
     // int contentMask), cdecl (Game::CG_LocationalTrace)
     constexpr std::uintptr_t CG_LocationalTrace = 0x48B1D0;
