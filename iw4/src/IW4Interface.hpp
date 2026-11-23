@@ -655,8 +655,35 @@ namespace IWXMVM::IW4
 
         // Where a bone of an entity's model is in the world, by the game's own function. On the game's main thread
         // only (the editor's frames run on it), inside a frame, as the game works bones out as they are asked for.
+        // Two cameras made up from bones, for the shots the owner asked for (2026-11-22): the bare bones put the
+        // camera inside the model (the eyes' bone is under the ghillie's hat, which filled the picture), and the
+        // muzzle's shows none of the gun. Each is a bone with a place of its own in that bone's space (forward, left,
+        // up, in the game's units); the editor's Offset and Rotation still move it from there.
+        struct MadeUpBone
+        {
+            const char* name;
+            const char* bone;
+            glm::vec3 offset;
+        };
+        static constexpr std::array<MadeUpBone, 2> MADE_UP_BONES = {{
+            // on the barrel, a little behind the muzzle and above it, looking along the gun: a body camera's view
+            {"Barrel cam", "tag_flash", {-16.0f, 0.0f, 3.0f}},
+            // in front of the face, clear of the hat and the hood
+            {"Head cam", "tag_eye", {7.0f, 0.0f, 1.0f}},
+        }};
+
         Types::BoneData GetBoneData(int32_t entityId, const std::string& name) final
         {
+            for (const auto& madeUp : MADE_UP_BONES)
+            {
+                if (name != madeUp.name)
+                    continue;
+                auto bone = GetBoneData(entityId, std::string(madeUp.bone));
+                if (bone.id != -1)
+                    bone.position += bone.rotation * madeUp.offset;
+                return bone;
+            }
+
             Types::BoneData none{};
             none.id = -1;
             if (!Demo::IsActive() || entityId < 0 || static_cast<std::size_t>(entityId) >= MAX_ENTITIES ||
@@ -705,6 +732,7 @@ namespace IWXMVM::IW4
         constexpr std::vector<std::string> GetSupportedBoneNames() final
         {
             return {
+                "Barrel cam",    "Head cam",        "tag_eye",
                 "tag_weapon",    "tag_weapon_left", "tag_weapon_right", "tag_flash",     "tag_clip",
                 "tag_brass",     "j_head",          "j_mainroot",       "j_wrist_le",    "j_wrist_ri",
                 "j_shoulder_le", "j_shoulder_ri",   "j_ankle_le",       "j_ankle_ri",    "tag_origin",
