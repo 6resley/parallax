@@ -12,6 +12,7 @@
 #include "Demo.hpp"
 #include "Functions.hpp"
 #include "Hooks.hpp"
+#include "Props.hpp"
 #include "Structures.hpp"
 
 // Modern Warfare 2 (2009) multiplayer on the IW4x client.
@@ -444,6 +445,12 @@ namespace IWXMVM::IW4
         std::optional<std::string> GetDemoFsGame(const std::filesystem::path& demoPath) final
         {
             return Demo::GetFsGameOf(demoPath);
+        }
+
+        // (the Actors tab's More characters...: one of IW4x's team zones, see Props.cpp)
+        void LoadContentPack(const std::string& name) final
+        {
+            Props::RequestPack(name);
         }
 
         std::vector<std::filesystem::path> GetModFolders() final

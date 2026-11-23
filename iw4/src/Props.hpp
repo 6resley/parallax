@@ -18,6 +18,9 @@ namespace IWXMVM::IW4::Props
     // The game's main thread, every frame: lets go of what was built once the mod unloads or no demo plays
     void OnMainThreadFrame(bool demoActive);
 
+    // A content pack of core's (one of IW4x's team zones, by its zone's name) is to be loaded. Any thread.
+    void RequestPack(const std::string& name);
+
     // The mod unloads: the game's main thread frees the model objects at its next frame. Any thread.
     void RequestUnload();
     bool IsReleased();

@@ -146,6 +146,10 @@ namespace IWXMVM::IW4::Addresses
     // void XAnimSetTime(XAnimTree_s* tree, unsigned int index, float time), cdecl: 0 to 1 through the animation
     constexpr std::uintptr_t XAnimSetTime = 0x4DC640;
 
+    // void CG_PlayBoltedEffect(int localClientNum, const FxEffectDef* fx, int dobjHandle, unsigned int boneName),
+    // cdecl (Game::CG_PlayBoltedEffect): plays an effect that stays on a bone of a client handle's model object
+    constexpr std::uintptr_t CG_PlayBoltedEffect = 0x430E10;
+
     // int scene.sceneDObjCount and scene.sceneModelCount: what the frame's scene holds so far
     constexpr std::uintptr_t SceneDObjCount = 0x69A6698;
     constexpr std::uintptr_t SceneModelCount = 0x69B6870;

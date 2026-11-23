@@ -8,6 +8,7 @@
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
+#include "Functions.hpp"
 #include "Structures.hpp"
 
 #include <filesystem>
@@ -815,6 +816,159 @@ namespace IWXMVM::IW4::Props
             }
         }  // namespace ActorTest
 
+        // ---- more characters: IW4x's team zones --------------------------------------------------------------------
+        // IW4x comes with a small zone of each multiplayer team's characters (zone\iw4x\x86\patch\iw4x_team_*.ff,
+        // which it loads itself for maps that name their teams). They are core's content packs here: one is loaded
+        // with IW4x's own "loadzone" command, on top of what is loaded, and its models are then in the catalog. Which
+        // zone each model came from is kept in iris\zone-models.txt, so a scene that uses one has its zone loaded
+        // again in another session. A map's own zone is never loaded this way: it would bring a second world.
+        namespace Packs
+        {
+            constexpr const char* PREFIX = "iw4x_team_";
+            std::mutex mutex;
+            std::string requested;                     // by any thread
+            std::string loading, loaded, error;        // the game's main thread
+            std::set<std::string> asked;               // this session
+            std::size_t modelsBefore = 0;
+            int framesLoading = 0;
+            std::map<std::string, std::string, std::less<>> zoneOfModel;
+            bool indexRead = false;
+
+            std::filesystem::path GetGameFolder()
+            {
+                char exe[MAX_PATH]{};
+                GetModuleFileNameA(nullptr, exe, MAX_PATH);
+                return std::filesystem::path(exe).parent_path();
+            }
+
+            std::vector<std::string> List()
+            {
+                std::vector<std::string> zones;
+                std::error_code error;
+                for (const auto& entry :
+                     std::filesystem::directory_iterator(GetGameFolder() / "zone" / "iw4x" / "x86" / "patch", error))
+                {
+                    const auto name = entry.path().stem().string();
+                    if (entry.path().extension() == ".ff" && name.starts_with(PREFIX))
+                        zones.push_back(name);
+                }
+                std::ranges::sort(zones);
+                return zones;
+            }
+
+            void ReadIndex()
+            {
+                if (std::exchange(indexRead, true))
+                    return;
+                std::ifstream file(GetGameFolder() / "iris" / "zone-models.txt");
+                std::string model, zone;
+                while (file >> model >> zone)
+                    zoneOfModel[model] = zone;
+            }
+
+            std::string FindZoneOf(const std::string& model)
+            {
+                ReadIndex();
+                const auto found = zoneOfModel.find(model);
+                return found != zoneOfModel.end() ? found->second : std::string();
+            }
+
+            void Request(const std::string& zone)
+            {
+                std::lock_guard lock(mutex);
+                requested = zone;
+            }
+
+            // "iw4x_team_socom_141_arctic" -> "Socom 141 arctic"
+            std::string MakeName(std::string_view zone)
+            {
+                zone.remove_prefix(std::strlen(PREFIX));
+                std::string name(zone);
+                std::ranges::replace(name, '_', ' ');
+                if (!name.empty())
+                    name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+                return name;
+            }
+
+            // Returns whether the catalog is to be made again. The game's main thread, each frame of a demo.
+            bool Update()
+            {
+                if (loading.empty())
+                {
+                    std::string zone;
+                    {
+                        std::lock_guard lock(mutex);
+                        zone = std::exchange(requested, {});
+                    }
+                    if (zone.empty() || asked.contains(zone))
+                        return false;
+                    asked.insert(zone);
+                    // (only a zone of the list: the name goes into a console command)
+                    if (const auto zones = List(); std::ranges::find(zones, zone) == zones.end())
+                    {
+                        error = "No such team zone: " + zone;
+                        return true;
+                    }
+                    loading = zone;
+                    error.clear();
+                    modelsBefore = models.size();
+                    framesLoading = 0;
+                    LOG_INFO("IW4 packs: loading {} with IW4x's loadzone ({} models now)", zone, modelsBefore);
+                    CrashLog::SetNote("packs: IW4x's loadzone was asked to load a team zone");
+                    Functions::Cbuf_AddText("loadzone " + zone);
+                    return true;
+                }
+
+                // (the command runs at the game's next frame and loads the zone before it returns)
+                if (++framesLoading < 30)
+                    return false;
+                std::map<std::string, XModel*, std::less<>> now;
+                reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(ASSET_TYPE_XMODEL, CollectModel, &now, false);
+                if (now.size() == modelsBefore && framesLoading < 600)
+                    return false;
+
+                ReadIndex();
+                std::size_t added = 0;
+                for (const auto& [name, model] : now)
+                    if (!models.contains(name))
+                    {
+                        zoneOfModel[name] = loading;
+                        ++added;
+                    }
+                if (added > 0)
+                {
+                    std::ofstream file(GetGameFolder() / "iris" / "zone-models.txt", std::ios::trunc);
+                    for (const auto& [model, zone] : zoneOfModel)
+                        file << model << ' ' << zone << '\n';
+                    loaded = loading;
+                }
+                else
+                    error = "Nothing new came with " + MakeName(loading);
+                LOG_INFO("IW4 packs: {} brought {} models ({} loaded now)", loading, added, now.size());
+                loading.clear();
+                CrashLog::SetNote("a demo plays");
+                return true;
+            }
+
+            void AddToCatalog(Types::ActorCatalog& catalog)
+            {
+                for (const auto& zone : List())
+                    catalog.packs.push_back({zone, MakeName(zone), "Multiplayer teams"});
+                catalog.loadingPack = loading;
+                catalog.loadedPack = loaded;
+                catalog.packError = error;
+            }
+
+            void ForgetMap()
+            {
+                // (the game may let go of the zones as it leaves the map: they are asked for again as needed)
+                loading.clear();
+                loaded.clear();
+                error.clear();
+                asked.clear();
+            }
+        }  // namespace Packs
+
         // ---- characters ---------------------------------------------------------------------------------------------
         // Core's actors that are people: a model object of the actor's models (the body first) with a tree of the
         // animations its clips play, weighted and timed each frame as core says (Components::Actors::Evaluate), where
@@ -961,8 +1115,13 @@ namespace IWXMVM::IW4::Props
                     const auto model = models.find(name);
                     if (model == models.end())
                     {
-                        LOG_WARN("IW4 actors: \"{}\" isn't built: the game hasn't loaded its model \"{}\" on this map",
-                                 actor.name, name);
+                        // (a model of a team's zone loaded before: the zone is asked for, and the actor built once
+                        // the catalog has it)
+                        const auto zone = Packs::FindZoneOf(name);
+                        LOG_WARN("IW4 actors: \"{}\" isn't built: the game hasn't loaded its model \"{}\"{}", actor.name,
+                                 name, zone.empty() ? "" : ", which is being loaded from " + zone);
+                        if (!zone.empty())
+                            Packs::Request(zone);
                         return false;
                     }
                     bones += reinterpret_cast<const std::uint8_t*>(model->second)[XMODEL_NUM_BONES];
@@ -1055,6 +1214,7 @@ namespace IWXMVM::IW4::Props
                     found = built.emplace(actor.id, std::move(slot)).first;
                 }
                 auto& slot = found->second;
+                slot.drawn = false;
 
                 // what it plays now: each leaf's weight and how far through it is
                 if (slot.tree)
@@ -1128,17 +1288,97 @@ namespace IWXMVM::IW4::Props
                 slot.drawn = true;
             }
 
+            // ---- events: a gun's muzzle flash, and effects on a bone -------------------------------------------------
+            // As the timeline plays over an actor's Fire event, each shot plays the game's own muzzle flash effect on
+            // the gun's tag_flash (the game's bolted effects, as its own guns' are); a Hit or Effect event plays its
+            // effect on its bone. No sound, tracer, casing or bullet hit yet.
+            constexpr std::int32_t ASSET_TYPE_FX = 0x1E;
+            constexpr std::uint32_t MAX_EVENT_STEP = 500;  // ticks: further than this in a frame is a jump, not playing
+            using CG_PlayBoltedEffect_t = void(__cdecl*)(std::int32_t localClientNum, void* fx, std::int32_t dobjHandle,
+                                                         std::uint32_t boneName);
+            std::map<std::string, void*, std::less<>> effects;
+            std::optional<std::uint32_t> eventsTick;
+            constexpr const char* MUZZLE_FLASHES[] = {"muzzleflashes/m16_flash_wv", "muzzleflashes/ak47_flash_wv",
+                                                     "muzzleflashes/standardflashworld"};
+
+            void __cdecl CollectEffect(XAssetHeader header, void* userdata)
+            {
+                const auto name = header.data ? *static_cast<const char**>(header.data) : nullptr;
+                if (name && name[0] && name[0] != ',')
+                    static_cast<std::map<std::string, void*, std::less<>>*>(userdata)->emplace(name, header.data);
+            }
+
+            void* FindMuzzleFlash()
+            {
+                for (const auto name : MUZZLE_FLASHES)
+                    if (const auto found = effects.find(name); found != effects.end())
+                        return found->second;
+                for (const auto& [name, fx] : effects)
+                    if (name.starts_with("muzzleflashes/") && name.ends_with("_wv"))
+                        return fx;
+                for (const auto& [name, fx] : effects)
+                    if (name.starts_with("muzzleflashes/"))
+                        return fx;
+                return nullptr;
+            }
+
+            void PlayOn(const Built& slot, void* fx, const std::string& tag)
+            {
+                const auto bone = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(tag.c_str());
+                if (!fx || bone == 0)
+                    return;
+                CrashLog::SetNote("actors: playing an effect on a character's bone");
+                reinterpret_cast<CG_PlayBoltedEffect_t>(Addresses::CG_PlayBoltedEffect)(0, fx, slot.handle, bone);
+            }
+
+            void PlayEvents(std::uint32_t tick)
+            {
+                const auto from = eventsTick;
+                eventsTick = tick;
+                if (!from || tick <= *from || tick - *from > MAX_EVENT_STEP)
+                    return;
+                for (const auto& actor : scene)
+                {
+                    const auto found = built.find(actor.id);
+                    if (found == built.end() || !found->second.drawn || actor.events.empty())
+                        continue;
+                    for (const auto& fired : Components::Actors::GetFiredEvents(actor, *from, tick))
+                    {
+                        if (!fired.event)
+                            continue;
+                        if (fired.event->type == Types::ActorEventType::Fire)
+                        {
+                            static bool told = false;
+                            const auto flash = FindMuzzleFlash();
+                            if (!std::exchange(told, true))
+                                LOG_INFO("IW4 actors: \"{}\" fires ({})", actor.name,
+                                         flash ? "the game's muzzle flash on tag_flash" : "no muzzle flash is loaded");
+                            PlayOn(found->second, flash, "tag_flash");
+                        }
+                        else if (fired.event->type == Types::ActorEventType::Hit ||
+                                 fired.event->type == Types::ActorEventType::Effect)
+                        {
+                            if (const auto fx = effects.find(fired.event->effect); fx != effects.end())
+                                PlayOn(found->second, fx->second, fired.event->tag);
+                        }
+                    }
+                }
+            }
+
             void DrawAll()
             {
                 const auto tick = Components::Playback::GetActorTick();
+                for (auto& [id, slot] : built)
+                    slot.drawn = false;
                 for (const auto& actor : scene)
                     if (IsPerson(actor) && !actor.hidden && Components::Actors::IsVisible(actor, tick))
                         Draw(actor, tick);
+                PlayEvents(tick);
 
                 // (an actor hidden for now keeps what was built for it; one that is gone doesn't)
                 std::erase_if(built, [](auto& entry) {
                     const bool gone = std::ranges::find(scene, entry.first, &Types::Actor::id) == scene.end();
-                    entry.second.drawn = false;
+                    // (drawn is kept for this frame's events, and set anew by the next frame's Draw)
                     if (gone)
                         Release(entry.second);
                     return gone;
@@ -1209,6 +1449,29 @@ namespace IWXMVM::IW4::Props
                              body == "clear" ? ": removed" : "");
                     if (body == "clear")
                         Components::Actors::Remove(actor.id);
+                }
+                return;
+            }
+            // ("pack <zone>" loads one of IW4x's team zones; "fire" has every actor fire a burst in a moment)
+            if (body.starts_with("pack "))
+            {
+                Packs::Request(body.substr(5));
+                return;
+            }
+            if (body == "fire")
+            {
+                for (const auto& actor : Components::Actors::GetActors())
+                {
+                    if (!Characters::IsPerson(actor))
+                        continue;
+                    Types::ActorEvent event;
+                    event.type = Types::ActorEventType::Fire;
+                    event.tick = Components::Playback::GetActorTick() + 400;
+                    event.shots = 30;
+                    event.interval = 100;
+                    const auto id = Components::Actors::AddEvent(actor.id, event);
+                    LOG_INFO("IW4 actors: add-actor.txt: \"{}\" fires 30 shots from tick {} (event {})", actor.name,
+                             event.tick, id);
                 }
                 return;
             }
@@ -1386,12 +1649,22 @@ namespace IWXMVM::IW4::Props
                     }
                 }
             }
-            LOG_INFO("IW4 actors: {} bodies, {} heads and {} animations for the Actors tab", bodies.size(), heads.size(),
-                     catalog.animations.size());
+            Characters::effects.clear();
+            reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(Characters::ASSET_TYPE_FX,
+                                                                          Characters::CollectEffect,
+                                                                          &Characters::effects, false);
+            for (const auto& [name, fx] : Characters::effects)
+                catalog.effects.push_back(name);
+            Packs::AddToCatalog(catalog);
+            LOG_INFO("IW4 actors: {} bodies, {} heads, {} animations, {} effects and {} team packs for the Actors tab",
+                     bodies.size(), heads.size(), catalog.animations.size(), catalog.effects.size(),
+                     catalog.packs.size());
         }
 
         void ForgetMap()
         {
+            Packs::ForgetMap();
+            Characters::eventsTick.reset();
             Characters::ReleaseAll();
             ActorTest::End("another demo loads");
             ActorTest::animations.clear();
@@ -1418,6 +1691,11 @@ namespace IWXMVM::IW4::Props
         if (unloading || !CheckSupported())
             return;
 
+        if (hasCatalog && Packs::Update())
+        {
+            hasCatalog = false;
+            Characters::failed.clear();
+        }
         if (!hasCatalog)
         {
             BuildCatalog();
@@ -1464,6 +1742,11 @@ namespace IWXMVM::IW4::Props
             Components::Actors::SetCatalog(nullptr);
             hasCatalog = false;
         }
+    }
+
+    void RequestPack(const std::string& name)
+    {
+        Packs::Request(name);
     }
 
     void RequestUnload()
