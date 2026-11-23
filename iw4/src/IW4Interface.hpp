@@ -279,6 +279,76 @@ namespace IWXMVM::IW4
             return dvar;
         }
 
+        // A .cfg's text in the game's console, line by line as its exec would run it: any dvar the game has (r_fog
+        // 0 for no fog, say) without a control of its own in the editor. Comments and empty lines are left out.
+        bool RunConfig(std::string_view text) final
+        {
+            std::string chunk;
+            std::size_t lines = 0;
+            for (std::size_t from = 0; from <= text.size();)
+            {
+                auto end = text.find('\n', from);
+                if (end == std::string_view::npos)
+                    end = text.size();
+                auto line = text.substr(from, end - from);
+                from = end + 1;
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t'))
+                    line.remove_suffix(1);
+                while (!line.empty() && (line.front() == ' ' || line.front() == '\t'))
+                    line.remove_prefix(1);
+                if (line.starts_with("\xEF\xBB\xBF"))
+                    line.remove_prefix(3);
+                if (line.empty() || line.starts_with("//") || line.starts_with('#'))
+                    continue;
+                // (well under the game's command buffer, which takes a chunk whole or not at all)
+                if (chunk.size() + line.size() + 1 > 1000)
+                {
+                    Functions::Cbuf_AddText(chunk);
+                    chunk.clear();
+                }
+                if (!chunk.empty())
+                    chunk += '\n';
+                chunk += line;
+                ++lines;
+            }
+            if (!chunk.empty())
+                Functions::Cbuf_AddText(chunk);
+            LOG_INFO("IW4: ran a .cfg of {} lines", lines);
+            return true;
+        }
+
+        std::optional<std::string> GetDvarText(std::string_view name) final
+        {
+            const auto dvar = Functions::FindDvar(name);
+            if (!dvar)
+                return std::nullopt;
+            const auto& v = dvar->current;
+            switch (dvar->type)
+            {
+                case Structures::DVAR_TYPE_BOOL:
+                    return v.enabled ? "1" : "0";
+                case Structures::DVAR_TYPE_FLOAT:
+                    return std::format("{}", v.value);
+                case Structures::DVAR_TYPE_FLOAT_2:
+                    return std::format("{} {}", v.vector[0], v.vector[1]);
+                case Structures::DVAR_TYPE_FLOAT_3:
+                case Structures::DVAR_TYPE_FLOAT_3_COLOR:
+                    return std::format("{} {} {}", v.vector[0], v.vector[1], v.vector[2]);
+                case Structures::DVAR_TYPE_FLOAT_4:
+                    return std::format("{} {} {} {}", v.vector[0], v.vector[1], v.vector[2], v.vector[3]);
+                case Structures::DVAR_TYPE_INT:
+                case Structures::DVAR_TYPE_ENUM:
+                    return std::to_string(v.integer);
+                case Structures::DVAR_TYPE_STRING:
+                    return v.string && !IsBadReadPtr(v.string, 1) ? std::string(v.string) : std::string();
+                case Structures::DVAR_TYPE_COLOR:
+                    return std::format("{} {} {} {}", v.color[0] / 255.0f, v.color[1] / 255.0f, v.color[2] / 255.0f,
+                                       v.color[3] / 255.0f);
+                default:
+                    return std::nullopt;
+            }
+        }
+
         // ---- demos -------------------------------------------------------------------------------------------------
 
         // IW4x keeps the player's demos in userraw\demos, and a mod's in the mod's own demos folder
