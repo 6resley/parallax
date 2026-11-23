@@ -180,9 +180,12 @@ namespace IWXMVM::IW4::Props
             return reinterpret_cast<Com_GetClientDObj_t>(Addresses::Com_GetClientDObj)(handle, 0);
         }
 
+        // whether a character of core's is on the handle (see Characters below)
+        bool CharactersUseHandle(std::int32_t handle);
+
         bool IsHandleFree(std::int32_t handle)
         {
-            if (ClientObjectMap(handle) != 0 || Entity(handle)[CENTITY_NEXT_VALID] != 0)
+            if (ClientObjectMap(handle) != 0 || Entity(handle)[CENTITY_NEXT_VALID] != 0 || CharactersUseHandle(handle))
                 return false;
             return std::ranges::none_of(drawn, [&](const auto& entry) { return entry.second.handle == handle; });
         }
@@ -234,6 +237,9 @@ namespace IWXMVM::IW4::Props
             static_cast<std::map<std::string, XModel*, std::less<>>*>(userdata)->emplace(model->name, model);
         }
 
+        // the characters' models and the animations the game has loaded (see Characters below)
+        void AddCharactersToCatalog(Types::ActorCatalog& catalog);
+
         void BuildCatalog()
         {
             CrashLog::SetNote("props: listing the game's loaded models");
@@ -242,6 +248,7 @@ namespace IWXMVM::IW4::Props
                                                                           false);
 
             auto catalog = std::make_shared<Types::ActorCatalog>();
+            AddCharactersToCatalog(*catalog);
             catalog->props.reserve(models.size());
             for (const auto& [name, model] : models)
                 catalog->props.push_back(name);  // (the map's order is the sorted one)
@@ -608,9 +615,6 @@ namespace IWXMVM::IW4::Props
             // The names of what the game has loaded on this map, for whoever writes the test's file
             void ListAssets()
             {
-                animations.clear();
-                reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(ASSET_TYPE_XANIMPARTS, CollectAnimation,
-                                                                              &animations, false);
                 std::ofstream list(GetIrisFolder() / "loaded-assets.txt", std::ios::trunc);
                 list << "models " << models.size() << "\n";
                 for (const auto& [name, model] : models)
@@ -809,8 +813,441 @@ namespace IWXMVM::IW4::Props
             }
         }  // namespace ActorTest
 
+        // ---- characters ---------------------------------------------------------------------------------------------
+        // Core's actors that are people: a model object of the actor's models (the body first) with a tree of the
+        // animations its clips play, weighted and timed each frame as core says (Components::Actors::Evaluate), where
+        // core has it stand (EvaluatePlacement). No gun in its hand, no legs under upper body clips, no face, events
+        // or attached props yet; an actor without clips stands in the players' idle.
+        namespace Characters
+        {
+            using ActorTest::XAnimEntry;
+            using ActorTest::XAnimParts;
+            constexpr const char* IDLE = "pb_stand_alert";
+            constexpr std::size_t XMODEL_NUM_BONES = 4;
+            constexpr std::size_t MAX_ACTORS_DRAWN = 24;
+
+            struct XAnimsHeader
+            {
+                std::uint32_t size;
+                XAnimEntry entries[1];
+            };
+
+            struct Built
+            {
+                std::vector<std::string> models;
+                std::vector<std::string> animations;  // the tree's leaves, from entry 1 on
+                std::vector<XAnimParts*> parts;
+                std::int32_t handle = -1;
+                DObj* obj = nullptr;
+                XAnimsHeader* anims = nullptr;
+                void* tree = nullptr;
+                std::optional<glm::vec3> linkedAt;
+                bool drawn = false;  // this frame
+            };
+            std::map<std::uint32_t, Built> built;  // by actor
+            std::set<std::uint32_t> failed;        // actors that couldn't be built, until the scene changes
+
+            bool UsesHandle(std::int32_t handle)
+            {
+                return std::ranges::any_of(built, [&](const auto& entry) { return entry.second.handle == handle; });
+            }
+
+            bool IsPerson(const Types::Actor& actor)
+            {
+                return !actor.models.empty() && !actor.placedProp && !actor.effect && !actor.light && !actor.mortar;
+            }
+
+            // the animations an actor's tree needs: those of its clips the game has loaded, or the idle for none
+            std::vector<std::string> GetAnimations(const Types::Actor& actor)
+            {
+                std::vector<std::string> names;
+                for (const auto& clip : actor.clips)
+                    if (ActorTest::animations.contains(clip.animation) && std::ranges::find(names, clip.animation) == names.end())
+                        names.push_back(clip.animation);
+                if (actor.clips.empty() && ActorTest::animations.contains(IDLE))
+                    names.push_back(IDLE);
+                return names;
+            }
+
+            void Release(Built& actor)
+            {
+                if (actor.obj && actor.handle >= 0 && GetClientDObj(actor.handle) == actor.obj)
+                {
+                    CrashLog::SetNote("actors: letting a character go");
+                    if (actor.linkedAt)
+                        reinterpret_cast<R_UnlinkEntity_t>(Addresses::R_UnlinkEntity)(0, actor.handle);
+                    reinterpret_cast<Com_SafeClientDObjFree_t>(Addresses::Com_SafeClientDObjFree)(actor.handle, 0);
+                    if (Entity(actor.handle)[CENTITY_NEXT_VALID] == 0)
+                        std::memset(Entity(actor.handle), 0, CENTITY_SIZE);
+                    if (actor.tree)
+                        reinterpret_cast<ActorTest::XAnimFreeTree_t>(Addresses::XAnimFreeTree)(actor.tree,
+                                                                                               ActorTest::FreeTree);
+                    std::free(actor.anims);
+                }
+                actor.obj = nullptr;
+                actor.tree = nullptr;
+                actor.anims = nullptr;
+                actor.handle = -1;
+            }
+
+            void ReleaseAll()
+            {
+                if (!built.empty())
+                    LOG_DEBUG("IW4 actors: letting go of {} character(s)", built.size());
+                for (auto& [id, actor] : built)
+                    Release(actor);
+                built.clear();
+                failed.clear();
+            }
+
+            bool Build(const Types::Actor& actor, Built& slot)
+            {
+                slot.models = actor.models;
+                slot.animations = GetAnimations(actor);
+
+                std::vector<DObjModel_s> parts;
+                std::uint32_t bones = 0;
+                for (const auto& name : actor.models)
+                {
+                    const auto model = models.find(name);
+                    if (model == models.end())
+                    {
+                        LOG_WARN("IW4 actors: \"{}\" isn't built: the game hasn't loaded its model \"{}\" on this map",
+                                 actor.name, name);
+                        return false;
+                    }
+                    bones += reinterpret_cast<const std::uint8_t*>(model->second)[XMODEL_NUM_BONES];
+                    parts.push_back({model->second, 0, false});
+                }
+                const auto handle = FindFreeHandle();
+                if (!handle || parts.size() > 8)
+                {
+                    LOG_WARN("IW4 actors: \"{}\" isn't built: the game has no room for another model", actor.name);
+                    return false;
+                }
+
+                CrashLog::SetNote("actors: making a character's animation tree");
+                slot.parts.clear();
+                if (!slot.animations.empty())
+                {
+                    const auto count = slot.animations.size();
+                    slot.anims = static_cast<XAnimsHeader*>(
+                        std::calloc(1, sizeof(std::uint32_t) + sizeof(XAnimEntry) * (count + 1)));
+                    slot.anims->size = static_cast<std::uint32_t>(count + 1);
+                    slot.anims->entries[0].numAnims = static_cast<std::uint16_t>(count);
+                    slot.anims->entries[0].blend.children = 1;
+                    for (std::size_t i = 0; i < count; ++i)
+                    {
+                        slot.parts.push_back(ActorTest::animations.find(slot.animations[i])->second);
+                        slot.anims->entries[i + 1].parts = slot.parts.back();
+                    }
+                    slot.tree = reinterpret_cast<ActorTest::XAnimCreateTree_t>(Addresses::XAnimCreateTree)(
+                        reinterpret_cast<ActorTest::XAnims*>(slot.anims), ActorTest::AllocTree);
+                }
+
+                CrashLog::SetNote("actors: making a character's model object");
+                std::memset(Entity(*handle), 0, CENTITY_SIZE);
+                slot.obj = reinterpret_cast<Com_ClientDObjCreate_t>(Addresses::Com_ClientDObjCreate)(
+                    parts.data(), static_cast<std::uint16_t>(parts.size()), slot.tree, *handle, 0);
+                if (!slot.obj)
+                {
+                    std::free(slot.tree);
+                    std::free(slot.anims);
+                    slot.tree = nullptr;
+                    slot.anims = nullptr;
+                    LOG_WARN("IW4 actors: \"{}\" isn't built: the game didn't make its model object", actor.name);
+                    return false;
+                }
+                slot.handle = *handle;
+                released = false;
+                LOG_INFO("IW4 actors: \"{}\" built as the game's entity {}: {} model(s), {} bones, {} animation(s)",
+                         actor.name, slot.handle, parts.size(), bones, slot.animations.size());
+                return true;
+            }
+
+            void Draw(const Types::Actor& actor, std::uint32_t tick)
+            {
+                auto found = built.find(actor.id);
+                if (found != built.end() &&
+                    (found->second.models != actor.models || found->second.animations != GetAnimations(actor) ||
+                     GetClientDObj(found->second.handle) != found->second.obj ||
+                     Entity(found->second.handle)[CENTITY_NEXT_VALID] != 0))
+                {
+                    Release(found->second);
+                    built.erase(found);
+                    found = built.end();
+                }
+                if (found == built.end())
+                {
+                    if (failed.contains(actor.id) || built.size() >= MAX_ACTORS_DRAWN)
+                        return;
+                    Built slot;
+                    if (!Build(actor, slot))
+                    {
+                        failed.insert(actor.id);
+                        return;
+                    }
+                    found = built.emplace(actor.id, std::move(slot)).first;
+                }
+                auto& slot = found->second;
+
+                // what it plays now: each leaf's weight and how far through it is
+                if (slot.tree)
+                {
+                    std::vector<float> weights(slot.animations.size(), 0.0f), times(slot.animations.size(), 0.0f);
+                    if (actor.clips.empty())
+                    {
+                        weights[0] = 1.0f;
+                        const auto length = slot.parts[0]->framerate > 0.0f
+                                                ? slot.parts[0]->numframes / slot.parts[0]->framerate
+                                                : 1.0f;
+                        times[0] = std::fmod(tick / 1000.0f, std::max(length, 0.05f)) / std::max(length, 0.05f);
+                    }
+                    else
+                    {
+                        for (const auto& sample : Components::Actors::Evaluate(actor, tick))
+                        {
+                            if (!sample.clip)
+                                continue;
+                            const auto leaf = std::ranges::find(slot.animations, sample.clip->animation);
+                            if (leaf == slot.animations.end())
+                                continue;
+                            const auto index = static_cast<std::size_t>(leaf - slot.animations.begin());
+                            const auto parts = slot.parts[index];
+                            const auto length =
+                                std::max(parts->framerate > 0.0f ? parts->numframes / parts->framerate : 1.0f, 0.05f);
+                            weights[index] += sample.weight;
+                            times[index] = sample.clip->loop ? std::fmod(std::max(sample.time, 0.0f), length) / length
+                                                             : std::clamp(sample.time / length, 0.0f, 0.999f);
+                        }
+                    }
+                    CrashLog::SetNote("actors: setting a character's animations");
+                    for (std::size_t i = 0; i < weights.size(); ++i)
+                    {
+                        reinterpret_cast<ActorTest::XAnimSetCompleteGoalWeight_t>(Addresses::XAnimSetCompleteGoalWeight)(
+                            slot.obj, static_cast<std::uint32_t>(i + 1), std::clamp(weights[i], 0.0f, 1.0f), 0.0f, 1.0f,
+                            0, 0, 0);
+                        if (weights[i] > 0.0f)
+                            reinterpret_cast<ActorTest::XAnimSetTime_t>(Addresses::XAnimSetTime)(
+                                slot.tree, static_cast<std::uint32_t>(i + 1), std::clamp(times[i], 0.0f, 0.999f));
+                    }
+                }
+
+                const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
+                const auto pose = reinterpret_cast<cpose_t*>(Entity(slot.handle));
+                for (int i = 0; i < 3; ++i)
+                    pose->origin[i] = placement.position[i];
+                pose->angles[0] = 0.0f;
+                pose->angles[1] = placement.yaw;
+                pose->angles[2] = 0.0f;
+                if (!slot.linkedAt || glm::distance(*slot.linkedAt, placement.position) > 1.0f)
+                {
+                    CrashLog::SetNote("actors: linking a character into the map's visibility cells");
+                    const auto radius =
+                        *reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(slot.obj) + DOBJ_RADIUS) +
+                        LINK_RADIUS_MARGIN;
+                    reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, slot.handle, pose->origin,
+                                                                                      radius);
+                    slot.linkedAt = placement.position;
+                }
+                float lightingOrigin[3] = {placement.position.x, placement.position.y, placement.position.z + 32.0f};
+                CrashLog::SetNote("actors: adding a character to the frame's scene");
+                reinterpret_cast<R_AddDObjToScene_t>(Addresses::R_AddDObjToScene)(slot.obj, pose, slot.handle, 0,
+                                                                                  lightingOrigin, 0.0f);
+                slot.drawn = true;
+            }
+
+            void DrawAll()
+            {
+                const auto tick = Components::Playback::GetActorTick();
+                for (const auto& actor : scene)
+                    if (IsPerson(actor) && !actor.hidden && Components::Actors::IsVisible(actor, tick))
+                        Draw(actor, tick);
+
+                // (an actor hidden for now keeps what was built for it; one that is gone doesn't)
+                std::erase_if(built, [](auto& entry) {
+                    const bool gone = std::ranges::find(scene, entry.first, &Types::Actor::id) == scene.end();
+                    entry.second.drawn = false;
+                    if (gone)
+                        Release(entry.second);
+                    return gone;
+                });
+            }
+
+            // "body_hero_ghost_socom" -> "Hero ghost socom"
+            std::string MakeName(std::string_view body)
+            {
+                for (const auto prefix : {"mp_body_", "body_"})
+                    if (body.starts_with(prefix))
+                        body.remove_prefix(std::strlen(prefix));
+                std::string name(body);
+                std::ranges::replace(name, '_', ' ');
+                if (!name.empty())
+                    name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+                return name;
+            }
+
+            std::vector<std::string> Split(std::string_view text)
+            {
+                std::vector<std::string> words;
+                std::size_t start = 0;
+                while (start <= text.size())
+                {
+                    const auto end = std::min(text.find('_', start), text.size());
+                    if (end > start)
+                        words.emplace_back(text.substr(start, end - start));
+                    start = end + 1;
+                }
+                return words;
+            }
+        }  // namespace Characters
+
+        // For testing without anyone at the game: a file "iris\add-actor.txt" (a part of a body's name, of a head's or
+        // "-", and of an animation's or nothing) adds an actor to core's scene where the camera looks, as the Actors
+        // tab would: it is then drawn, saved and edited like any other.
+        void CheckAddActorFile()
+        {
+            static int framesUntilCheck = 0;
+            if (--framesUntilCheck > 0)
+                return;
+            framesUntilCheck = 125;
+            std::error_code error;
+            const auto file = ActorTest::GetIrisFolder() / "add-actor.txt";
+            if (!std::filesystem::exists(file, error))
+                return;
+            std::string body, head, animation;
+            {
+                std::ifstream stream(file);
+                std::getline(stream, body);
+                std::getline(stream, head);
+                std::getline(stream, animation);
+            }
+            std::filesystem::remove(file, error);
+            for (auto text : {&body, &head, &animation})
+                while (!text->empty() && std::isspace(static_cast<unsigned char>(text->back())))
+                    text->pop_back();
+
+            const auto bodyModel = ActorTest::FindPart(models, body);
+            const auto headModel = head.empty() || head == "-" ? models.end() : ActorTest::FindPart(models, head);
+            if (body.empty() || bodyModel == models.end())
+            {
+                LOG_WARN("IW4 actors: add-actor.txt names no loaded body (\"{}\")", body);
+                return;
+            }
+            const auto refdef = Structures::GetRefdef();
+            const glm::vec3 origin(refdef->view.org[0], refdef->view.org[1], refdef->view.org[2]);
+            const glm::vec3 forward(refdef->view.axis[0][0], refdef->view.axis[0][1], refdef->view.axis[0][2]);
+            const auto ahead = Trace(origin, origin + glm::normalize(forward + glm::vec3(0, 0, -0.25f)) * 4000.0f);
+            if (!ahead.hit)
+            {
+                LOG_WARN("IW4 actors: add-actor.txt: the camera looks at nothing to stand on");
+                return;
+            }
+
+            Types::Actor actor;
+            actor.name = Characters::MakeName(bodyModel->first);
+            actor.models = {bodyModel->first};
+            if (headModel != models.end())
+                actor.models.push_back(headModel->first);
+            actor.position = ahead.point;
+            actor.yaw = glm::degrees(std::atan2(origin.y - ahead.point.y, origin.x - ahead.point.x));
+            if (!animation.empty())
+            {
+                if (const auto found = ActorTest::FindPart(ActorTest::animations, animation);
+                    found != ActorTest::animations.end())
+                {
+                    Types::ActorClip clip;
+                    clip.id = 1;
+                    clip.animation = found->first;
+                    clip.start = 0;
+                    clip.length = 600000;
+                    clip.loop = true;
+                    clip.moves = false;
+                    clip.rootMotion = false;
+                    clip.picked = true;
+                    actor.clips.push_back(clip);
+                }
+            }
+            const auto id = Components::Actors::Add(actor);
+            LOG_INFO("IW4 actors: add-actor.txt added \"{}\" as actor {} at {:.0f} {:.0f} {:.0f} ({} clip(s))", actor.name,
+                     id, actor.position.x, actor.position.y, actor.position.z, actor.clips.size());
+        }
+
+        bool CharactersUseHandle(std::int32_t handle)
+        {
+            return Characters::UsesHandle(handle);
+        }
+
+        void AddCharactersToCatalog(Types::ActorCatalog& catalog)
+        {
+            using ModelKind = Types::ActorCatalog::ModelKind;
+            ActorTest::animations.clear();
+            reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(
+                ActorTest::ASSET_TYPE_XANIMPARTS, ActorTest::CollectAnimation, &ActorTest::animations, false);
+
+            std::vector<std::string> bodies, heads;
+            for (const auto& [name, model] : models)
+            {
+                const bool body = name.starts_with("body_") || name.starts_with("mp_body_");
+                const bool head = name.starts_with("head_");
+                if (!body && !head)
+                    continue;
+                const auto bones = reinterpret_cast<const std::uint8_t*>(model)[Characters::XMODEL_NUM_BONES];
+                const auto kind = head                                     ? ModelKind::Head
+                                  : name.find("complete") != std::string::npos ? ModelKind::FullBody
+                                                                               : ModelKind::Body;
+                catalog.models.push_back({name, kind, "Multiplayer", bones, false});
+                (head ? heads : bodies).push_back(name);
+            }
+
+            // "This map": each body with the head whose name shares the most words with its own
+            for (const auto& body : bodies)
+            {
+                Types::Character character;
+                character.id = "map/" + body;
+                character.name = Characters::MakeName(body);
+                character.body = body;
+                if (body.find("complete") == std::string::npos && !heads.empty())
+                {
+                    const auto words = Characters::Split(body);
+                    std::size_t best = 0, bestScore = 0;
+                    for (std::size_t i = 0; i < heads.size(); ++i)
+                    {
+                        const auto headWords = Characters::Split(heads[i]);
+                        const auto score = static_cast<std::size_t>(std::ranges::count_if(headWords, [&](const auto& word) {
+                            return word != "head" && std::ranges::find(words, word) != words.end();
+                        }));
+                        if (score > bestScore)
+                        {
+                            best = i;
+                            bestScore = score;
+                        }
+                    }
+                    character.head = heads[best];
+                }
+                catalog.characters.push_back(std::move(character));
+            }
+
+            for (const auto& [name, parts] : ActorTest::animations)
+            {
+                Types::ActorCatalog::Animation animation{};
+                animation.name = name;
+                animation.duration = parts->framerate > 0.0f ? parts->numframes / parts->framerate : 0.0f;
+                animation.loop = (parts->flags & 1) != 0;
+                const bool body = name.starts_with("pb_"), torso = name.starts_with("pt_");
+                animation.kind = body    ? Types::AnimationKind::FullBody
+                                 : torso ? Types::AnimationKind::Torso
+                                         : Types::AnimationKind::Other;
+                animation.family = body || torso ? Types::AnimationFamily::MpPlayer : Types::AnimationFamily::Other;
+                catalog.animations.push_back(std::move(animation));  // (the map's order is the sorted one)
+            }
+            LOG_INFO("IW4 actors: {} bodies, {} heads and {} animations for the Actors tab", bodies.size(), heads.size(),
+                     catalog.animations.size());
+        }
+
         void ForgetMap()
         {
+            Characters::ReleaseAll();
             ActorTest::End("another demo loads");
             ActorTest::animations.clear();
             // (the game frees every model object itself as it leaves a map: only ours that are still there are freed)
@@ -843,6 +1280,7 @@ namespace IWXMVM::IW4::Props
         }
 
         HandlePlacementRequests();
+        CheckAddActorFile();
 
         if (const auto generation = Components::Actors::GetGeneration(); !hasScene || sceneGeneration != generation)
         {
@@ -850,11 +1288,13 @@ namespace IWXMVM::IW4::Props
             scene = Components::Actors::GetActors();
             hasScene = true;
             refused.clear();
+            Characters::failed.clear();
         }
 
         DrawPlacedProps();
         SelfTest::OnView();
         ActorTest::OnView();
+        Characters::DrawAll();
         EndFrame();
         CrashLog::SetNote("a demo plays");
     }
@@ -862,7 +1302,10 @@ namespace IWXMVM::IW4::Props
     void OnMainThreadFrame(bool demoActive)
     {
         if (unloading || !demoActive)
+        {
             ActorTest::End(unloading ? "the editor unloads" : "no demo plays");
+            Characters::ReleaseAll();
+        }
         if (unloading)
         {
             if (!released)
@@ -885,6 +1328,6 @@ namespace IWXMVM::IW4::Props
 
     bool IsReleased()
     {
-        return released && !ActorTest::active;
+        return released && !ActorTest::active && Characters::built.empty();
     }
 }  // namespace IWXMVM::IW4::Props
