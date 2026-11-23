@@ -21,6 +21,9 @@ namespace IWXMVM::IW4::Hooks
     // Once a frame of the editor's (core's OnFrame)
     void OnEditorFrame();
 
+    // whether the caller is on the thread the editor's frames run on (the game's main thread, with r_smp_backend off)
+    bool EditorRunsOnThisThread();
+
     // How many frames the game's main thread has run since the mod was loaded (it runs none while it loads). Any
     // thread.
     std::uint32_t GetMainThreadFrames();

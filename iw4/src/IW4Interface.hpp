@@ -617,21 +617,98 @@ namespace IWXMVM::IW4
 
         // ---- entities and bones (later milestones) -----------------------------------------------------------------
 
+        // centity_s: cpose_t (0x6C), the state before (0x70), then the entity's state now (0x100) and whether it is
+        // in the snapshot
+        static constexpr std::size_t MAX_ENTITIES = 2048;
+        static constexpr std::uintptr_t ENTITY_SIZE = 0x204;
+        static constexpr std::uintptr_t ENTITY_TYPE = 0xDC + 0x4;
+        static constexpr std::uintptr_t ENTITY_CLIENT_NUM = 0xDC + 0x94;
+        static constexpr std::uintptr_t ENTITY_NEXT_VALID = 0xDC + 0x100;
+        static constexpr std::int32_t ET_PLAYER = 1;
+        static constexpr std::int32_t ET_PLAYER_CORPSE = 2;
+
+        // The players and their bodies in the demo's snapshot now, for the bone camera's list
         std::vector<Types::Entity> GetEntities() final
         {
-            return {};
+            std::vector<Types::Entity> entities;
+            if (!Demo::IsActive())
+                return entities;
+
+            for (std::size_t i = 0; i < MAX_ENTITIES; ++i)
+            {
+                const auto entity = Addresses::Entities + i * ENTITY_SIZE;
+                if (!*reinterpret_cast<const char*>(entity + ENTITY_NEXT_VALID))
+                    continue;
+                const auto type = *reinterpret_cast<const std::int32_t*>(entity + ENTITY_TYPE);
+                if (type != ET_PLAYER && type != ET_PLAYER_CORPSE)
+                    continue;
+
+                Types::Entity found{};
+                found.id = static_cast<std::int32_t>(i);
+                found.type = type == ET_PLAYER ? Types::EntityType::Player : Types::EntityType::Corpse;
+                found.clientNum = *reinterpret_cast<const std::int32_t*>(entity + ENTITY_CLIENT_NUM);
+                found.isValid = true;
+                entities.push_back(found);
+            }
+            return entities;
         }
 
-        Types::BoneData GetBoneData(int32_t, const std::string&) final
+        // Where a bone of an entity's model is in the world, by the game's own function. On the game's main thread
+        // only (the editor's frames run on it), inside a frame, as the game works bones out as they are asked for.
+        Types::BoneData GetBoneData(int32_t entityId, const std::string& name) final
         {
+            Types::BoneData none{};
+            none.id = -1;
+            if (!Demo::IsActive() || entityId < 0 || static_cast<std::size_t>(entityId) >= MAX_ENTITIES ||
+                !Hooks::EditorRunsOnThisThread())
+                return none;
+
+            const auto entity = Addresses::Entities + static_cast<std::size_t>(entityId) * ENTITY_SIZE;
+            if (!*reinterpret_cast<const char*>(entity + ENTITY_NEXT_VALID))
+                return none;
+
+            using Com_GetClientDObj_t = void*(__cdecl*)(std::int32_t handle, std::int32_t localClientNum);
+            using SL_FindString_t = std::uint32_t(__cdecl*)(const char* name);
+            using DObjGetBoneIndex_t = std::int32_t(__cdecl*)(const void* dobj, std::uint32_t name, std::uint8_t* index);
+            using CG_DObjGetWorldBoneMatrix_t = bool(__cdecl*)(void* entity, void* dobj, std::int32_t boneIndex,
+                                                               float* axis, float* origin);
+
+            const auto dobj = reinterpret_cast<Com_GetClientDObj_t>(Addresses::Com_GetClientDObj)(entityId, 0);
+            if (!dobj)
+                return none;
+            const auto boneName = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(name.c_str());
+            if (!boneName)
+                return none;
+            // (254: no bone to try first)
+            std::uint8_t boneIndex = 254;
+            if (!reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(dobj, boneName, &boneIndex))
+                return none;
+
+            float axis[9]{};
+            float origin[3]{};
+            if (!reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
+                    reinterpret_cast<void*>(entity), dobj, boneIndex, axis, origin))
+                return none;
+
+            static bool told = false;
+            if (!std::exchange(told, true))
+                LOG_INFO("IW4 bones: entity {} bone {} (index {}) is at {:.0f} {:.0f} {:.0f}", entityId, name,
+                         boneIndex, origin[0], origin[1], origin[2]);
+
             Types::BoneData bone{};
-            bone.id = -1;
+            bone.id = boneIndex;
+            bone.position = glm::make_vec3(origin);
+            bone.rotation = glm::make_mat3(axis);
             return bone;
         }
 
         constexpr std::vector<std::string> GetSupportedBoneNames() final
         {
-            return {};
+            return {
+                "tag_weapon",    "tag_weapon_left", "tag_weapon_right", "tag_flash",     "tag_clip",
+                "tag_brass",     "j_head",          "j_mainroot",       "j_wrist_le",    "j_wrist_ri",
+                "j_shoulder_le", "j_shoulder_ri",   "j_ankle_le",       "j_ankle_ri",    "tag_origin",
+            };
         }
 
        private:

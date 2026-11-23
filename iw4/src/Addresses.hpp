@@ -85,6 +85,21 @@ namespace IWXMVM::IW4::Addresses
     // cgs_t cgsArray[1] (Game::cgsArray)
     constexpr std::uintptr_t ClientGlobalsStatic = 0x7ED3B8;
 
+    // ---- bones -----------------------------------------------------------------------------------------------------
+
+    // DObj* Com_GetClientDObj(int handle, int localClientNum), cdecl (Game::Com_GetClientDObj): an entity's model
+    constexpr std::uintptr_t Com_GetClientDObj = 0x41FF50;
+    // int DObjGetBoneIndex(const DObj*, unsigned int name, unsigned char* index), cdecl (Game::DObjGetBoneIndex)
+    constexpr std::uintptr_t DObjGetBoneIndex = 0x504F20;
+    // unsigned int SL_FindString(const char* name), cdecl (Game::SL_FindString): a name's script string, 0 for none
+    constexpr std::uintptr_t SL_FindString = 0x434EE0;
+    // bool CG_DObjGetWorldBoneMatrix(centity_s*, DObj*, int boneIndex, float* axis, float* origin), cdecl. Not in
+    // the IW4x source: found by the byte pattern IWXMVM has for MW3's (one match), and its arguments read from its
+    // code.
+    constexpr std::uintptr_t CG_DObjGetWorldBoneMatrix = 0x43FE70;
+    // cgEntity_s cg_entitiesArray[2048], 0x204 bytes each (Game::cg_entitiesArray)
+    constexpr std::uintptr_t Entities = 0x8F3CA8;
+
     // ---- client state ----------------------------------------------------------------------------------------------
 
     // clientUIActive_t clientUIActives[1]
