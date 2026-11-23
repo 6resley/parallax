@@ -672,12 +672,16 @@ namespace IWXMVM::IW4
             const char* name;
             const char* bone;
             glm::vec3 offset;
+            bool facesBack;  // turned half round, to look back along the bone
         };
         static constexpr std::array<MadeUpBone, 2> MADE_UP_BONES = {{
-            // on the barrel, a little behind the muzzle and above it, looking along the gun: a body camera's view
-            {"Barrel cam", "tag_flash", {-16.0f, 0.0f, 3.0f}},
-            // in front of the face, clear of the hat and the hood
-            {"Head cam", "tag_eye", {7.0f, 0.0f, 1.0f}},
+            // On the barrel at the muzzle, a little above it, turned round to look back along the gun at the player
+            // holding it (the owner's choice, 2026-11-23: "facing the player")
+            // (placed by the owner in the game, 2026-11-23: beside the barrel some way behind the muzzle. Their saved
+            // offset was 12.8 -5.8 -1.8 from the first guess of 2 0 2.5, in the turned-round axes.)
+            {"Barrel cam", "tag_flash", {-10.8f, 5.8f, 0.7f}, true},
+            // A helmet camera: on top of the head, forward of the hat's brim, looking where the player looks
+            {"Head cam", "tag_eye", {5.0f, 0.0f, 8.0f}, false},
         }};
 
         Types::BoneData GetBoneData(int32_t entityId, const std::string& name) final
@@ -687,11 +691,17 @@ namespace IWXMVM::IW4
                 if (name != madeUp.name)
                     continue;
                 auto bone = GetBoneData(entityId, std::string(madeUp.bone));
-                if (bone.id != -1)
-                    bone.position += bone.rotation * madeUp.offset;
+                if (bone.id == -1)
+                    return bone;
+                bone.position += bone.rotation * madeUp.offset;
+                if (madeUp.facesBack)
+                {
+                    // (the axes are the bone's forward, left and up: forward and left turn round, up stays)
+                    bone.rotation[0] = -bone.rotation[0];
+                    bone.rotation[1] = -bone.rotation[1];
+                }
                 return bone;
             }
-
             Types::BoneData none{};
             none.id = -1;
             if (!Demo::IsActive() || entityId < 0 || static_cast<std::size_t>(entityId) >= MAX_ENTITIES ||
