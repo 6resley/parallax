@@ -130,6 +130,22 @@ namespace IWXMVM::IW4::Addresses
     // void R_UnlinkEntity(int localClientNum, unsigned int entnum), cdecl: takes it out of the cells again, as the
     // game does for an entity that left the snapshot (0x45094E)
     constexpr std::uintptr_t R_UnlinkEntity = 0x50F860;
+    // ---- animations (the characters' self-test in Props.cpp) -------------------------------------------------------
+    // Read from the executable's code on 2026-11-23. The animations of a tree (XAnim_s) are, in this build, a count
+    // and then 8-byte entries (as a live one of the game's read: the gun's in front of the view, 0x26 entries, the
+    // first a blend of the 0x25 after it): {u16 numAnims, u16 parent, {XAnimParts* parts | u16 flags, u16 children}}.
+
+    // XAnimTree_s* XAnimCreateTree(XAnim_s* anims, void* (*Alloc)(int size)), cdecl: 8 bytes from Alloc
+    constexpr std::uintptr_t XAnimCreateTree = 0x4A3B80;
+    // void XAnimFreeTree(XAnimTree_s* tree, void (*Free)(void*, int size)), cdecl; Free may be null
+    constexpr std::uintptr_t XAnimFreeTree = 0x42BAE0;
+    // void XAnimSetCompleteGoalWeight(DObj* obj, unsigned int index, float goalWeight, float goalTime, float rate,
+    // unsigned int notifyName, unsigned int notifyType, int restart), cdecl, as the gun in front of the view is set
+    // up (0x59C1F5)
+    constexpr std::uintptr_t XAnimSetCompleteGoalWeight = 0x444B90;
+    // void XAnimSetTime(XAnimTree_s* tree, unsigned int index, float time), cdecl: 0 to 1 through the animation
+    constexpr std::uintptr_t XAnimSetTime = 0x4DC640;
+
     // int scene.sceneDObjCount and scene.sceneModelCount: what the frame's scene holds so far
     constexpr std::uintptr_t SceneDObjCount = 0x69A6698;
     constexpr std::uintptr_t SceneModelCount = 0x69B6870;

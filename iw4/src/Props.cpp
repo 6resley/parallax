@@ -526,8 +526,293 @@ namespace IWXMVM::IW4::Props
             }
         }  // namespace SelfTest
 
+        // ---- characters: self-test --------------------------------------------------------------------------------
+        // The first step towards placed characters: one model object of a body and a head with an animation tree of
+        // one animation, played in a loop where the camera looks, for a while. Asked for by a file
+        // "iris\actor-selftest.txt" in the game's folder: three lines, a part of the body model's name, of the head's
+        // ("-" for none) and of the animation's. Every step is logged.
+        namespace ActorTest
+        {
+            constexpr std::int32_t ASSET_TYPE_XANIMPARTS = 2;
+            struct XAnimParts
+            {
+                const char* name;
+                std::uint16_t counts[5];
+                std::uint16_t numframes;
+                std::uint8_t flags;  // 1: loops
+                std::uint8_t boneCount[10];
+                std::uint8_t notifyCount;
+                std::uint8_t assetType;
+                bool isDefault;
+                std::uint32_t randomDataShortCount;
+                std::uint32_t indexCount;
+                float framerate;
+            };
+            static_assert(offsetof(XAnimParts, numframes) == 0xE && offsetof(XAnimParts, flags) == 0x10 &&
+                          offsetof(XAnimParts, framerate) == 0x28);
+
+            struct XAnimEntry
+            {
+                std::uint16_t numAnims;
+                std::uint16_t parent;
+                union
+                {
+                    XAnimParts* parts;
+                    struct
+                    {
+                        std::uint16_t flags;
+                        std::uint16_t children;
+                    } blend;
+                };
+            };
+            struct XAnims
+            {
+                std::uint32_t size;
+                XAnimEntry entries[2];
+            };
+            static_assert(sizeof(XAnimEntry) == 8 && sizeof(XAnims) == 20);
+
+            using XAnimCreateTree_t = void*(__cdecl*)(XAnims* anims, void*(__cdecl* alloc)(std::int32_t));
+            using XAnimFreeTree_t = void(__cdecl*)(void* tree, void(__cdecl* free)(void*, std::int32_t));
+            using XAnimSetCompleteGoalWeight_t = void(__cdecl*)(DObj* obj, std::uint32_t index, float goalWeight,
+                                                                float goalTime, float rate, std::uint32_t notifyName,
+                                                                std::uint32_t notifyType, std::int32_t restart);
+            using XAnimSetTime_t = void(__cdecl*)(void* tree, std::uint32_t index, float time);
+
+            void* __cdecl AllocTree(std::int32_t size)
+            {
+                return std::calloc(1, static_cast<std::size_t>(size));
+            }
+            void __cdecl FreeTree(void* memory, std::int32_t)
+            {
+                std::free(memory);
+            }
+
+            std::map<std::string, XAnimParts*, std::less<>> animations;
+
+            void __cdecl CollectAnimation(XAssetHeader header, void* userdata)
+            {
+                const auto parts = static_cast<XAnimParts*>(header.data);
+                if (!parts || !parts->name || !parts->name[0] || parts->name[0] == ',')
+                    return;
+                static_cast<std::map<std::string, XAnimParts*, std::less<>>*>(userdata)->emplace(parts->name, parts);
+            }
+
+            std::filesystem::path GetIrisFolder()
+            {
+                char exe[MAX_PATH]{};
+                GetModuleFileNameA(nullptr, exe, MAX_PATH);
+                return std::filesystem::path(exe).parent_path() / "iris";
+            }
+
+            // The names of what the game has loaded on this map, for whoever writes the test's file
+            void ListAssets()
+            {
+                animations.clear();
+                reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(ASSET_TYPE_XANIMPARTS, CollectAnimation,
+                                                                              &animations, false);
+                std::ofstream list(GetIrisFolder() / "loaded-assets.txt", std::ios::trunc);
+                list << "models " << models.size() << "\n";
+                for (const auto& [name, model] : models)
+                    list << "model " << name << "\n";
+                list << "animations " << animations.size() << "\n";
+                for (const auto& [name, parts] : animations)
+                    list << "anim " << name << " frames " << parts->numframes << " rate " << parts->framerate
+                         << (parts->flags & 1 ? " loop" : "") << "\n";
+                LOG_INFO("IW4 actors: the game has {} animations loaded (names in iris\\loaded-assets.txt)",
+                         animations.size());
+            }
+
+            constexpr std::int32_t HANDLE = 1000;
+            constexpr DWORD DURATION_MS = 15000;
+            bool active = false;
+            DWORD startedAt = 0;
+            XAnims* anims = nullptr;
+            void* tree = nullptr;
+            DObj* obj = nullptr;
+            XAnimParts* parts = nullptr;
+            glm::vec3 point{};
+            float yaw = 0.0f;
+            int framesUntilCheck = 0;
+            int frames = 0;
+
+            template <typename Map> auto FindPart(Map& map, const std::string& part)
+            {
+                // (the whole name first, then the first that has the part in it)
+                if (const auto exact = map.find(part); exact != map.end())
+                    return exact;
+                return std::ranges::find_if(map,
+                                            [&](const auto& entry) { return entry.first.find(part) != std::string::npos; });
+            }
+
+            void End(const char* why)
+            {
+                if (!active)
+                    return;
+                active = false;
+                CrashLog::SetNote("actor self-test: letting the character go");
+                if (obj && GetClientDObj(HANDLE) == obj)
+                {
+                    reinterpret_cast<R_UnlinkEntity_t>(Addresses::R_UnlinkEntity)(0, HANDLE);
+                    reinterpret_cast<Com_SafeClientDObjFree_t>(Addresses::Com_SafeClientDObjFree)(HANDLE, 0);
+                    if (Entity(HANDLE)[CENTITY_NEXT_VALID] == 0)
+                        std::memset(Entity(HANDLE), 0, CENTITY_SIZE);
+                    if (tree)
+                        reinterpret_cast<XAnimFreeTree_t>(Addresses::XAnimFreeTree)(tree, FreeTree);
+                    std::free(anims);
+                }
+                // (a model object the game took with the map took the tree's state with it: the few bytes are left)
+                obj = nullptr;
+                tree = nullptr;
+                anims = nullptr;
+                LOG_INFO("IW4 actor self-test: ended after {} frames ({})", frames, why);
+            }
+
+            void Start()
+            {
+                std::error_code error;
+                const auto file = GetIrisFolder() / "actor-selftest.txt";
+                if (!std::filesystem::exists(file, error))
+                    return;
+                std::string body, head, animation;
+                {
+                    std::ifstream stream(file);
+                    std::getline(stream, body);
+                    std::getline(stream, head);
+                    std::getline(stream, animation);
+                }
+                std::filesystem::remove(file, error);
+                for (auto text : {&body, &head, &animation})
+                    while (!text->empty() && std::isspace(static_cast<unsigned char>(text->back())))
+                        text->pop_back();
+
+                const auto bodyModel = FindPart(models, body);
+                const auto headModel = head.empty() || head == "-" ? models.end() : FindPart(models, head);
+                const auto found = FindPart(animations, animation);
+                if (body.empty() || bodyModel == models.end() || animation.empty() || found == animations.end() ||
+                    (headModel == models.end() && !head.empty() && head != "-"))
+                {
+                    LOG_WARN("IW4 actor self-test: not everything is loaded (body \"{}\" {}, head \"{}\" {}, animation "
+                             "\"{}\" {})",
+                             body, bodyModel != models.end(), head, headModel != models.end(), animation,
+                             found != animations.end());
+                    return;
+                }
+                if (!IsHandleFree(HANDLE) ||
+                    *reinterpret_cast<std::int32_t*>(Addresses::FreeDObjCount) < MIN_FREE_MODEL_OBJECTS)
+                {
+                    LOG_WARN("IW4 actor self-test: the game uses entity {} itself", HANDLE);
+                    return;
+                }
+                parts = found->second;
+                LOG_INFO("IW4 actor self-test: body \"{}\", head \"{}\", animation \"{}\" ({} frames at {:.0f} a second{})",
+                         bodyModel->first, headModel != models.end() ? headModel->first : "none", found->first,
+                         parts->numframes, parts->framerate, parts->flags & 1 ? ", loops" : "");
+
+                const auto refdef = Structures::GetRefdef();
+                const glm::vec3 origin(refdef->view.org[0], refdef->view.org[1], refdef->view.org[2]);
+                const glm::vec3 forward(refdef->view.axis[0][0], refdef->view.axis[0][1], refdef->view.axis[0][2]);
+                CrashLog::SetNote("actor self-test: tracing from the camera");
+                const auto ahead = Trace(origin, origin + glm::normalize(forward + glm::vec3(0, 0, -0.25f)) * 4000.0f);
+                if (!ahead.hit)
+                {
+                    LOG_WARN("IW4 actor self-test: the camera looks at nothing to stand on");
+                    return;
+                }
+                point = ahead.point;
+                // facing the camera
+                yaw = glm::degrees(std::atan2(origin.y - point.y, origin.x - point.x));
+
+                CrashLog::SetNote("actor self-test: making the animation tree");
+                anims = static_cast<XAnims*>(std::calloc(1, sizeof(XAnims)));
+                anims->size = 2;
+                anims->entries[0].numAnims = 1;  // a blend of the one entry after it
+                anims->entries[0].parent = 0;
+                anims->entries[0].blend.flags = 0;
+                anims->entries[0].blend.children = 1;
+                anims->entries[1].numAnims = 0;
+                anims->entries[1].parent = 0;
+                anims->entries[1].parts = parts;
+                tree = reinterpret_cast<XAnimCreateTree_t>(Addresses::XAnimCreateTree)(anims, AllocTree);
+                LOG_INFO("IW4 actor self-test: tree at {}", tree);
+
+                CrashLog::SetNote("actor self-test: making the model object");
+                std::memset(Entity(HANDLE), 0, CENTITY_SIZE);
+                DObjModel_s dobjModels[2] = {{bodyModel->second, 0, false}, {nullptr, 0, false}};
+                std::uint16_t count = 1;
+                if (headModel != models.end())
+                    dobjModels[count++] = {headModel->second, 0, false};
+                obj = reinterpret_cast<Com_ClientDObjCreate_t>(Addresses::Com_ClientDObjCreate)(dobjModels, count, tree,
+                                                                                               HANDLE, 0);
+                if (!obj)
+                {
+                    LOG_WARN("IW4 actor self-test: the game didn't make the model object");
+                    std::free(tree);
+                    std::free(anims);
+                    tree = nullptr;
+                    anims = nullptr;
+                    return;
+                }
+                const auto bones = reinterpret_cast<std::uint8_t*>(obj)[0xA];
+                LOG_INFO("IW4 actor self-test: model object at {} with {} bones, at {:.0f} {:.0f} {:.0f} ({:.0f} units "
+                         "from the camera)",
+                         static_cast<void*>(obj), bones, point.x, point.y, point.z, glm::distance(origin, point));
+
+                CrashLog::SetNote("actor self-test: starting the animation");
+                reinterpret_cast<XAnimSetCompleteGoalWeight_t>(Addresses::XAnimSetCompleteGoalWeight)(obj, 1, 1.0f, 0.0f,
+                                                                                                    1.0f, 0, 0, 1);
+                const auto pose = reinterpret_cast<cpose_t*>(Entity(HANDLE));
+                for (int i = 0; i < 3; ++i)
+                    pose->origin[i] = point[i];
+                pose->angles[1] = yaw;
+                CrashLog::SetNote("actor self-test: linking into the visibility cells");
+                const auto radius =
+                    *reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(obj) + DOBJ_RADIUS) + LINK_RADIUS_MARGIN;
+                reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, HANDLE, pose->origin, radius);
+                LOG_INFO("IW4 actor self-test: animation started, linked with radius {:.0f}", radius);
+                active = true;
+                startedAt = GetTickCount();
+                frames = 0;
+            }
+
+            void OnView()
+            {
+                if (!active)
+                {
+                    if (--framesUntilCheck > 0)
+                        return;
+                    framesUntilCheck = 125;
+                    Start();
+                    if (!active)
+                        return;
+                }
+                if (GetClientDObj(HANDLE) != obj)
+                    return End("the game took the entity");
+                const auto elapsed = GetTickCount() - startedAt;
+                if (elapsed > DURATION_MS)
+                    return End("its time is up");
+
+                const float length = parts->framerate > 0.0f ? parts->numframes / parts->framerate : 1.0f;
+                const float time = std::fmod(elapsed / 1000.0f, std::max(length, 0.05f)) / std::max(length, 0.05f);
+                CrashLog::SetNote("actor self-test: setting the animation's time");
+                reinterpret_cast<XAnimSetTime_t>(Addresses::XAnimSetTime)(tree, 1, std::clamp(time, 0.0f, 0.999f));
+
+                const auto pose = reinterpret_cast<cpose_t*>(Entity(HANDLE));
+                float lightingOrigin[3] = {point.x, point.y, point.z + 32.0f};
+                CrashLog::SetNote("actor self-test: adding the character to the frame's scene");
+                reinterpret_cast<R_AddDObjToScene_t>(Addresses::R_AddDObjToScene)(obj, pose, HANDLE, 0, lightingOrigin,
+                                                                                  0.0f);
+                if (frames++ == 0)
+                    LOG_INFO("IW4 actor self-test: first frame added to the scene");
+                else if (frames == 30)
+                    LOG_INFO("IW4 actor self-test: 30 frames drawn");
+            }
+        }  // namespace ActorTest
+
         void ForgetMap()
         {
+            ActorTest::End("another demo loads");
+            ActorTest::animations.clear();
             // (the game frees every model object itself as it leaves a map: only ours that are still there are freed)
             ReleaseAll("another demo loads");
             models.clear();
@@ -552,7 +837,10 @@ namespace IWXMVM::IW4::Props
             return;
 
         if (!hasCatalog)
+        {
             BuildCatalog();
+            ActorTest::ListAssets();
+        }
 
         HandlePlacementRequests();
 
@@ -566,12 +854,15 @@ namespace IWXMVM::IW4::Props
 
         DrawPlacedProps();
         SelfTest::OnView();
+        ActorTest::OnView();
         EndFrame();
         CrashLog::SetNote("a demo plays");
     }
 
     void OnMainThreadFrame(bool demoActive)
     {
+        if (unloading || !demoActive)
+            ActorTest::End(unloading ? "the editor unloads" : "no demo plays");
         if (unloading)
         {
             if (!released)
@@ -594,6 +885,6 @@ namespace IWXMVM::IW4::Props
 
     bool IsReleased()
     {
-        return released;
+        return released && !ActorTest::active;
     }
 }  // namespace IWXMVM::IW4::Props
