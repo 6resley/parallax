@@ -1,6 +1,7 @@
 #pragma once
 #include "StdInclude.hpp"
 #include "Types/MouseMode.hpp"
+#include "Types/Sun.hpp"
 
 // The module's hooks into the game: the frame's time (pause, speed and the demo's state), the view (the editor's
 // cameras) and the mouse (the editor's while it is shown).
@@ -17,6 +18,10 @@ namespace IWXMVM::IW4::Hooks
 
     // The camera changed: third person and the HUD follow it. Render thread (core's OnCameraChanged).
     void OnCameraChanged();
+
+    // The sun the frame's models are lit by: the map's, or the editor's once it sets another
+    Types::Sun GetSun();
+    void SetSun(const Types::Sun& sun);
 
     // Once a frame of the editor's (core's OnFrame)
     void OnEditorFrame();

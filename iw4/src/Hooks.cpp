@@ -248,6 +248,132 @@ namespace IWXMVM::IW4::Hooks
         return same;
     }
 
+    // ---- sun --------------------------------------------------------------------------------------------------------
+    // IW4 has none of CoD4's sun dvars (r_lightTweakSun*). The frame's lights are in the view the game hands its
+    // renderer (refdef_t::primaryLights, 248 GfxLight of 0x40 bytes at +0x144; the offsets add up to the refdef's
+    // size exactly), and the sun is the directional one. It lights the models and what moves; the map's own surfaces
+    // have their light baked in. Whether the game fills the lights before this point of the frame isn't known yet:
+    // if it fills them later, the override is overwritten and does nothing (2026-11-22, not yet run).
+    namespace SunLight
+    {
+        constexpr std::uintptr_t PRIMARY_LIGHTS = 0x144;
+        constexpr std::size_t LIGHT_COUNT = 248;
+        constexpr char LIGHT_TYPE_DIRECTIONAL = 1;
+        struct GfxLight
+        {
+            char type;
+            char canUseShadowMap;
+            char unused[2];
+            float color[3];
+            float dir[3];
+            float origin[3];
+            float radius;
+            float cosHalfFovOuter;
+            float cosHalfFovInner;
+            std::int32_t exponent;
+            std::uint32_t spotShadowIndex;
+            void* def;
+        };
+        static_assert(sizeof(GfxLight) == 0x40);
+
+        std::mutex mutex;
+        // the game's own sun as it was last seen, and the editor's once it differs from that
+        std::optional<Types::Sun> gameSun;
+        std::optional<Types::Sun> chosen;
+
+        GfxLight* Find()
+        {
+            const auto lights = reinterpret_cast<GfxLight*>(
+                reinterpret_cast<std::uintptr_t>(Structures::GetRefdef()) + PRIMARY_LIGHTS);
+            for (std::size_t i = 0; i < LIGHT_COUNT; ++i)
+                if (lights[i].type == LIGHT_TYPE_DIRECTIONAL)
+                    return &lights[i];
+            return nullptr;
+        }
+
+        // main thread, as the frame's view is built
+        void OnView()
+        {
+            const auto light = Find();
+            if (!light)
+                return;
+
+            std::lock_guard lock(mutex);
+            const auto brightness = std::max({light->color[0], light->color[1], light->color[2]});
+            if (!chosen)
+            {
+                Types::Sun sun{};
+                sun.brightness = brightness;
+                sun.color = brightness > 0.0f ? glm::vec3(light->color[0], light->color[1], light->color[2]) / brightness
+                                              : glm::vec3(1.0f);
+                sun.direction = glm::vec3(light->dir[0], light->dir[1], light->dir[2]);
+                if (!gameSun)
+                    LOG_INFO("IW4 sun: the map's sun is colour {:.2f} {:.2f} {:.2f} x {:.2f}, direction {:.2f} {:.2f} "
+                             "{:.2f}",
+                             sun.color.x, sun.color.y, sun.color.z, sun.brightness, sun.direction.x, sun.direction.y,
+                             sun.direction.z);
+                gameSun = sun;
+                return;
+            }
+
+            for (int i = 0; i < 3; ++i)
+            {
+                light->color[i] = chosen->color[i] * chosen->brightness;
+                light->dir[i] = chosen->direction[i];
+            }
+        }
+
+        Types::Sun Get()
+        {
+            std::lock_guard lock(mutex);
+            if (chosen)
+                return *chosen;
+            if (gameSun)
+                return *gameSun;
+            Types::Sun sun{};
+            sun.color = glm::vec3(1.0f);
+            sun.direction = glm::vec3(0.0f, 0.0f, 1.0f);
+            sun.brightness = 1.0f;
+            return sun;
+        }
+
+        // The editor sets what it shows every time its settings are applied, changed or not: only a sun that differs
+        // from the game's own becomes the editor's
+        void Set(const Types::Sun& sun)
+        {
+            std::lock_guard lock(mutex);
+            if (!gameSun)
+                return;
+            const auto differs = [&](const Types::Sun& other) {
+                return glm::distance(sun.color, other.color) > 0.002f ||
+                       glm::distance(sun.direction, other.direction) > 0.002f ||
+                       std::abs(sun.brightness - other.brightness) > 0.002f;
+            };
+            if (!chosen && !differs(*gameSun))
+                return;
+            if (!chosen)
+                LOG_INFO("IW4 sun: the editor's sun takes over");
+            chosen = sun;
+        }
+
+        void Reset()
+        {
+            std::lock_guard lock(mutex);
+            gameSun.reset();
+            chosen.reset();
+        }
+    }  // namespace SunLight
+
+    Types::Sun GetSun()
+    {
+        return SunLight::Get();
+    }
+
+    void SetSun(const Types::Sun& sun)
+    {
+        SunLight::Set(sun);
+    }
+
     // Right after the game has built the frame's view. Everything that draws the frame reads the view from cg.refdef
     // after this (the effects' camera, the sound's listener, what the renderer is given), so the editor's camera is
     // written here, and the game's own view is read here for the cameras that follow the game.
@@ -256,8 +382,10 @@ namespace IWXMVM::IW4::Hooks
         if (!Demo::IsActive())
         {
             viewOverridden = false;
+            SunLight::Reset();
             return;
         }
+        SunLight::OnView();
 
         auto& camera = Components::CameraManager::Get().GetActiveCamera();
         const auto refdef = Structures::GetRefdef();

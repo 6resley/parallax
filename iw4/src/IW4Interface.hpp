@@ -213,7 +213,18 @@ namespace IWXMVM::IW4
         // hooks, for the depth buffer. Nothing uses the depth buffer yet, and the menu needs no restart.
         void Vid_Restart() final
         {
-            LOG_DEBUG("IW4: vid_restart asked for and skipped");
+            // At the menu only: the game makes its device again through core's hooks, which is when core gets the
+            // depth buffer (for the Depth stream). Not into a demo or a match that is running.
+            if (Structures::GetClientUIActive()->connectionState == Structures::CA_DISCONNECTED)
+            {
+                LOG_INFO("IW4: restarting the renderer once, so the editor gets the game's depth buffer");
+                Functions::Cbuf_AddText("vid_restart");
+            }
+            else
+            {
+                LOG_WARN("IW4: loaded while the game isn't at its menu: no renderer restart, so no depth buffer "
+                         "(the Depth stream needs the editor loaded at the menu)");
+            }
         }
 
         // ---- game state --------------------------------------------------------------------------------------------
@@ -470,11 +481,7 @@ namespace IWXMVM::IW4
 
         Types::Sun GetSun() final
         {
-            Types::Sun sun{};
-            sun.color = glm::vec3(1.0f);
-            sun.direction = glm::vec3(0.0f, 0.0f, 1.0f);
-            sun.brightness = 1.0f;
-            return sun;
+            return Hooks::GetSun();
         }
 
         // The game's own depth of field and film tweaks, by their dvars (the same ones CoD4 has, all found in this
@@ -571,8 +578,9 @@ namespace IWXMVM::IW4
             return hudInfo;
         }
 
-        void SetSun(Types::Sun) final
+        void SetSun(Types::Sun sun) final
         {
+            Hooks::SetSun(sun);
         }
 
         void SetDof(Types::DoF dof) final
