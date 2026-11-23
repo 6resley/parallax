@@ -239,6 +239,7 @@ namespace IWXMVM::IW4::Props
 
         // the characters' models and the animations the game has loaded (see Characters below)
         void AddCharactersToCatalog(Types::ActorCatalog& catalog);
+        void ApplyMotions();
 
         void BuildCatalog()
         {
@@ -255,6 +256,7 @@ namespace IWXMVM::IW4::Props
             // nothing of Black Ops' catalog of animations and characters is this game's
             catalog->listsOnlyLoaded = true;
             Components::Actors::SetCatalog(std::move(catalog));
+            ApplyMotions();
             hasCatalog = true;
             LOG_INFO("IW4 props: the game has {} models loaded", models.size());
             CrashLog::SetNote("a demo plays");
@@ -825,6 +827,8 @@ namespace IWXMVM::IW4::Props
             constexpr const char* IDLE = "pb_stand_alert";
             constexpr std::size_t XMODEL_NUM_BONES = 4;
             constexpr std::size_t MAX_ACTORS_DRAWN = 24;
+            constexpr std::size_t MAX_ANIMATIONS = 96;
+            using SL_FindString_t = std::uint32_t(__cdecl*)(const char* name);
 
             struct XAnimsHeader
             {
@@ -836,6 +840,7 @@ namespace IWXMVM::IW4::Props
             {
                 std::vector<std::string> models;
                 std::vector<std::string> animations;  // the tree's leaves, from entry 1 on
+                std::vector<std::pair<std::string, std::string>> attachments;
                 std::vector<XAnimParts*> parts;
                 std::int32_t handle = -1;
                 DObj* obj = nullptr;
@@ -845,6 +850,9 @@ namespace IWXMVM::IW4::Props
                 bool drawn = false;  // this frame
             };
             std::map<std::uint32_t, Built> built;  // by actor
+            // how far a play of each movement animation goes, told to core once it has the catalog (which forgets
+            // what it knew of the animations before)
+            std::vector<std::pair<std::string, glm::vec2>> motions;
             std::set<std::uint32_t> failed;        // actors that couldn't be built, until the scene changes
 
             bool UsesHandle(std::int32_t handle)
@@ -866,7 +874,48 @@ namespace IWXMVM::IW4::Props
                         names.push_back(clip.animation);
                 if (actor.clips.empty() && ActorTest::animations.contains(IDLE))
                     names.push_back(IDLE);
+                // what its legs may play under upper body clips and as it walks (core's list, of those this game has)
+                if (!actor.clips.empty())
+                    for (const auto& name :
+                         Components::Actors::GetLegsLibrary(actor, Components::Actors::GetBody(actor)))
+                        if (names.size() < MAX_ANIMATIONS && ActorTest::animations.contains(name) &&
+                            std::ranges::find(names, name) == names.end())
+                            names.push_back(name);
                 return names;
+            }
+
+            // What hangs from its bones: its props, each a model on a tag, and a gun in its right hand unless a prop
+            // is there (the weapon core names for it if the game has a model named after it, else the first of a few
+            // rifles the game has loaded). A prop's offset and turn from its tag aren't applied yet.
+            using Attachment = std::pair<std::string, std::string>;  // model, tag
+            constexpr const char* GUN_TAG = "tag_weapon_right";
+            constexpr const char* DEFAULT_GUNS[] = {"weapon_m4", "weapon_m4_carbine", "weapon_m16", "weapon_scar_h",
+                                                   "weapon_ak47_tactical", "weapon_ak47_classic", "weapon_famas"};
+
+            std::vector<Attachment> GetAttachments(const Types::Actor& actor)
+            {
+                std::vector<Attachment> attachments;
+                for (const auto& prop : actor.props)
+                    if (models.contains(prop.model) && !prop.tag.empty())
+                        attachments.emplace_back(prop.model, prop.tag);
+                if (std::ranges::any_of(attachments, [](const auto& each) { return each.second == GUN_TAG; }))
+                    return attachments;
+
+                std::string gun;
+                if (!actor.weapon.empty())
+                {
+                    auto base = actor.weapon;
+                    if (base.ends_with("_mp"))
+                        base.resize(base.size() - 3);
+                    if (const auto named = models.find("weapon_" + base); named != models.end())
+                        gun = named->first;
+                }
+                for (const auto candidate : DEFAULT_GUNS)
+                    if (gun.empty() && models.contains(candidate))
+                        gun = candidate;
+                if (!gun.empty())
+                    attachments.emplace_back(gun, GUN_TAG);
+                return attachments;
             }
 
             void Release(Built& actor)
@@ -919,6 +968,21 @@ namespace IWXMVM::IW4::Props
                     bones += reinterpret_cast<const std::uint8_t*>(model->second)[XMODEL_NUM_BONES];
                     parts.push_back({model->second, 0, false});
                 }
+                slot.attachments = GetAttachments(actor);
+                for (const auto& [name, tag] : slot.attachments)
+                {
+                    // (a tag no model of the game has is no script string: the model is left out)
+                    const auto bone = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(tag.c_str());
+                    if (bone == 0 || bone > 0xFFFF || parts.size() >= 8)
+                    {
+                        LOG_WARN("IW4 actors: \"{}\": \"{}\" isn't attached (tag \"{}\")", actor.name, name, tag);
+                        continue;
+                    }
+                    const auto model = models.find(name)->second;
+                    bones += reinterpret_cast<const std::uint8_t*>(model)[XMODEL_NUM_BONES];
+                    parts.push_back({model, static_cast<std::uint16_t>(bone), false});
+                    LOG_DEBUG("IW4 actors: \"{}\" holds \"{}\" on {}", actor.name, name, tag);
+                }
                 const auto handle = FindFreeHandle();
                 if (!handle || parts.size() > 8)
                 {
@@ -970,6 +1034,7 @@ namespace IWXMVM::IW4::Props
                 auto found = built.find(actor.id);
                 if (found != built.end() &&
                     (found->second.models != actor.models || found->second.animations != GetAnimations(actor) ||
+                     found->second.attachments != GetAttachments(actor) ||
                      GetClientDObj(found->second.handle) != found->second.obj ||
                      Entity(found->second.handle)[CENTITY_NEXT_VALID] != 0))
                 {
@@ -1005,20 +1070,26 @@ namespace IWXMVM::IW4::Props
                     }
                     else
                     {
-                        for (const auto& sample : Components::Actors::Evaluate(actor, tick))
+                        // the clips with the legs under the upper body ones, weighed as the game's tree blends them per
+                        // bone (as T6's module does it)
+                        const auto layers =
+                            Components::Actors::GetLayers(actor, tick, Components::Actors::GetBody(actor));
+                        const auto shown = ActorLogic::WeighLayers(
+                            layers, [](const std::string&) { return PoseLogic::SpineKind::AtRest; });
+                        for (const auto& each : shown.animations)
                         {
-                            if (!sample.clip)
-                                continue;
-                            const auto leaf = std::ranges::find(slot.animations, sample.clip->animation);
+                            const auto& name = each.clip ? each.clip->animation : each.animation;
+                            const auto leaf = std::ranges::find(slot.animations, name);
                             if (leaf == slot.animations.end())
                                 continue;
                             const auto index = static_cast<std::size_t>(leaf - slot.animations.begin());
                             const auto parts = slot.parts[index];
                             const auto length =
                                 std::max(parts->framerate > 0.0f ? parts->numframes / parts->framerate : 1.0f, 0.05f);
-                            weights[index] += sample.weight;
-                            times[index] = sample.clip->loop ? std::fmod(std::max(sample.time, 0.0f), length) / length
-                                                             : std::clamp(sample.time / length, 0.0f, 0.999f);
+                            const bool loops = each.clip ? each.clip->loop : true;
+                            weights[index] += each.weight;
+                            times[index] = loops ? std::fmod(std::max(each.time, 0.0f), length) / length
+                                                 : std::clamp(each.time / length, 0.0f, 0.999f);
                         }
                     }
                     CrashLog::SetNote("actors: setting a character's animations");
@@ -1115,18 +1186,39 @@ namespace IWXMVM::IW4::Props
             const auto file = ActorTest::GetIrisFolder() / "add-actor.txt";
             if (!std::filesystem::exists(file, error))
                 return;
-            std::string body, head, animation;
+            std::string body, head, animation, path;
             {
                 std::ifstream stream(file);
                 std::getline(stream, body);
                 std::getline(stream, head);
                 std::getline(stream, animation);
+                std::getline(stream, path);
             }
             std::filesystem::remove(file, error);
-            for (auto text : {&body, &head, &animation})
+            for (auto text : {&body, &head, &animation, &path})
                 while (!text->empty() && std::isspace(static_cast<unsigned char>(text->back())))
                     text->pop_back();
 
+            // (a first line "remove <id>" takes an actor out of the scene again)
+            if (body == "list" || body == "clear")
+            {
+                for (const auto& actor : Components::Actors::GetActors())
+                {
+                    LOG_INFO("IW4 actors: actor {} \"{}\" at {:.0f} {:.0f} {:.0f}, {} clip(s){}", actor.id, actor.name,
+                             actor.position.x, actor.position.y, actor.position.z, actor.clips.size(),
+                             body == "clear" ? ": removed" : "");
+                    if (body == "clear")
+                        Components::Actors::Remove(actor.id);
+                }
+                return;
+            }
+            if (body.starts_with("remove "))
+            {
+                const auto id = static_cast<std::uint32_t>(std::atoi(body.c_str() + 7));
+                Components::Actors::Remove(id);
+                LOG_INFO("IW4 actors: add-actor.txt removed actor {}", id);
+                return;
+            }
             const auto bodyModel = ActorTest::FindPart(models, body);
             const auto headModel = head.empty() || head == "-" ? models.end() : ActorTest::FindPart(models, head);
             if (body.empty() || bodyModel == models.end())
@@ -1165,12 +1257,33 @@ namespace IWXMVM::IW4::Props
                     clip.moves = false;
                     clip.rootMotion = false;
                     clip.picked = true;
+                    // a fourth line "path": it goes along a path of two points, across the view, as its clip walks it
+                    if (path == "path")
+                    {
+                        // (what rays to the left and to the right of the middle of the view hit)
+                        const glm::vec3 left(refdef->view.axis[1][0], refdef->view.axis[1][1], 0.0f);
+                        const auto down = forward + glm::vec3(0, 0, -0.3f);
+                        const auto from = Trace(origin, origin + glm::normalize(down + left * 0.05f) * 4000.0f).point;
+                        const auto to = Trace(origin, origin + glm::normalize(down - left * 0.45f) * 4000.0f).point;
+                        actor.movement = Types::ActorMovement::Path;
+                        actor.path = {from, to};
+                        actor.position = from;
+                        clip.moves = true;
+                        clip.start = Components::Playback::GetActorTick();
+                    }
                     actor.clips.push_back(clip);
                 }
             }
             const auto id = Components::Actors::Add(actor);
             LOG_INFO("IW4 actors: add-actor.txt added \"{}\" as actor {} at {:.0f} {:.0f} {:.0f} ({} clip(s))", actor.name,
                      id, actor.position.x, actor.position.y, actor.position.z, actor.clips.size());
+        }
+
+        void ApplyMotions()
+        {
+            for (const auto& [name, motion] : Characters::motions)
+                Components::Actors::SetAnimationMotion(name, motion);
+            LOG_INFO("IW4 actors: {} movement animations have a speed for paths", Characters::motions.size());
         }
 
         bool CharactersUseHandle(std::int32_t handle)
@@ -1182,6 +1295,7 @@ namespace IWXMVM::IW4::Props
         {
             using ModelKind = Types::ActorCatalog::ModelKind;
             ActorTest::animations.clear();
+            Characters::motions.clear();
             reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(
                 ActorTest::ASSET_TYPE_XANIMPARTS, ActorTest::CollectAnimation, &ActorTest::animations, false);
 
@@ -1240,6 +1354,37 @@ namespace IWXMVM::IW4::Props
                                          : Types::AnimationKind::Other;
                 animation.family = body || torso ? Types::AnimationFamily::MpPlayer : Types::AnimationFamily::Other;
                 catalog.animations.push_back(std::move(animation));  // (the map's order is the sorted one)
+
+                // How far a play of a looping movement animation carries a player, for paths. Not measured from the
+                // animation (the game's function for that isn't found yet): the players' speeds of MW2 (190 units a
+                // second standing, sprinting half again as fast, 0.4 of it aiming, 0.65 crouched, 0.15 prone; back 0.7
+                // and sideways 0.8 of those), by what the animation's name says it is.
+                const auto has = [&](std::string_view part) { return name.find(part) != std::string::npos; };
+                if (body && animation.loop && !has("death") && !has("stumble") && !has("deadhands"))
+                {
+                    float speed = 0.0f;
+                    if (has("sprint"))
+                        speed = 285.0f;
+                    else if (has("crawl"))
+                        speed = 28.5f;
+                    else if (has("crouch") && has("walk"))
+                        speed = 49.0f;
+                    else if (has("crouch") && has("run"))
+                        speed = has("shoot") ? 49.0f : 123.0f;
+                    else if (has("walk"))
+                        speed = 76.0f;
+                    else if (has("run"))
+                        speed = 190.0f;
+                    if (speed > 0.0f)
+                    {
+                        const auto distance = speed * animation.duration;
+                        const glm::vec2 motion = has("_back")    ? glm::vec2(-0.7f * distance, 0.0f)
+                                                 : has("_left")  ? glm::vec2(0.0f, 0.8f * distance)
+                                                 : has("_right") ? glm::vec2(0.0f, -0.8f * distance)
+                                                                 : glm::vec2(distance, 0.0f);
+                        Characters::motions.emplace_back(name, motion);
+                    }
+                }
             }
             LOG_INFO("IW4 actors: {} bodies, {} heads and {} animations for the Actors tab", bodies.size(), heads.size(),
                      catalog.animations.size());
