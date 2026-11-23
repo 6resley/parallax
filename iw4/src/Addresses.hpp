@@ -100,6 +100,35 @@ namespace IWXMVM::IW4::Addresses
     // cgEntity_s cg_entitiesArray[2048], 0x204 bytes each (Game::cg_entitiesArray)
     constexpr std::uintptr_t Entities = 0x8F3CA8;
 
+    // ---- props (Props.cpp) -----------------------------------------------------------------------------------------
+    // Read from the executable's code on 2026-11-23 and compared with the running game's memory (same bytes). Not run
+    // by the module in the owner's game yet.
+
+    // DObj* Com_ClientDObjCreate(DObjModel_s* models, unsigned short numModels, XAnimTree_s* tree, int handle,
+    // int localClientNum), cdecl: a model object on a client handle (an entity's number). Found from the "No free
+    // DObjs" error it shares with the server's (0x449720); its callers push five arguments.
+    constexpr std::uintptr_t Com_ClientDObjCreate = 0x430780;
+    // void Com_SafeClientDObjFree(int handle, int localClientNum), cdecl; nothing for a handle without one. Found by
+    // the byte pattern T6Iris has for Black Ops' (two matches: this, on the client's map, and the server's 0x4D0AF0).
+    constexpr std::uintptr_t Com_SafeClientDObjFree = 0x43FFF0;
+    // short clientObjMap[]: the model object of each client handle, 0 for none
+    constexpr std::uintptr_t ClientObjMap = 0x1B288B0;
+    // int: how many of the game's 2,048 model objects are free
+    constexpr std::uintptr_t FreeDObjCount = 0x1B288A8;
+    // void R_AddDObjToScene(const DObj* obj, const cpose_t* pose, unsigned int entnum, unsigned int renderFxFlags,
+    // const float* lightingOrigin, float materialTime), cdecl: adds a model object to the frame's scene. One of one
+    // model and no animation goes in as a rigid scene model. Found from the renderer's "too many existing models"
+    // warning (R_WarnOncePerFrame, 0x524660, warning 1); the game's entities call it with flags 0 and time 0
+    // (0x586152). The scene is cleared for the frame by 0x50EDD0, which CG_DrawActiveFrame calls at 0x486976, before
+    // CG_CalcViewValues.
+    constexpr std::uintptr_t R_AddDObjToScene = 0x50B700;
+    // void CG_LocationalTrace(trace_t* results, const float* start, const float* end, int passEntityNum,
+    // int contentMask), cdecl (Game::CG_LocationalTrace)
+    constexpr std::uintptr_t CG_LocationalTrace = 0x48B1D0;
+    // void DB_EnumXAssets(XAssetType type, void (*)(XAssetHeader, void*), void* userdata, bool overrides), cdecl
+    // (Game::DB_EnumXAssets): every loaded asset of a type; takes the database's lock itself
+    constexpr std::uintptr_t DB_EnumXAssets = 0x4B76D0;
+
     // ---- client state ----------------------------------------------------------------------------------------------
 
     // clientUIActive_t clientUIActives[1]

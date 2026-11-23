@@ -117,6 +117,7 @@
     <ClCompile Include="src\Demo.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Hooks.cpp" />
+    <ClCompile Include="src\Props.cpp" />
     <ClCompile Include="src\SeekPicture.cpp" />
     <ClCompile Include="src\StdInclude.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
@@ -129,6 +130,7 @@
     <ClInclude Include="src\CrashLog.hpp" />
     <ClInclude Include="src\Demo.hpp" />
     <ClInclude Include="src\Hooks.hpp" />
+    <ClInclude Include="src\Props.hpp" />
     <ClInclude Include="src\SeekPicture.hpp" />
     <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\IW4Interface.hpp" />

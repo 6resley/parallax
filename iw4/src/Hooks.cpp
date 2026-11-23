@@ -14,6 +14,7 @@
 #include "CrashLog.hpp"
 #include "Demo.hpp"
 #include "Functions.hpp"
+#include "Props.hpp"
 #include "SeekPicture.hpp"
 #include "Structures.hpp"
 
@@ -79,6 +80,7 @@ namespace IWXMVM::IW4::Hooks
         ++mainThreadFrames;
         Demo::OnMainThreadFrame();
         RawMouse::OnMainThreadFrame();
+        Props::OnMainThreadFrame(Demo::IsActive());
 
         msec = Com_TimeScaleMsec_Trampoline(msec);
 
@@ -386,6 +388,9 @@ namespace IWXMVM::IW4::Hooks
             return;
         }
         SunLight::OnView();
+        // (the frame's scene is empty here: the game adds its own entities after this)
+        if (!Components::Rewinding::IsRewinding())
+            Props::OnView();
 
         auto& camera = Components::CameraManager::Get().GetActiveCamera();
         const auto refdef = Structures::GetRefdef();
@@ -619,7 +624,8 @@ namespace IWXMVM::IW4::Hooks
     {
         editorHasMouse = false;
         unloading = true;
-        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted); ++i)
+        Props::RequestUnload();
+        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted || !Props::IsReleased()); ++i)
             Sleep(10);
         if (RawMouse::isTaken)
             LOG_ERROR("IW4 mouse: the game's thread didn't take its raw mouse input back in time");
@@ -650,5 +656,7 @@ namespace IWXMVM::IW4::Hooks
                                 reinterpret_cast<std::uintptr_t*>(&FS_Read_Trampoline));
         LOG_INFO("IW4 hooks: demo file (CL_PlayDemo_f at {:X}, FS_Read at {:X})", Addresses::CL_PlayDemo_f,
                  Addresses::FS_Read);
+
+        Props::Initialize();
     }
 }  // namespace IWXMVM::IW4::Hooks
