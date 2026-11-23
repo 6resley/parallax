@@ -30,9 +30,17 @@ namespace IWXMVM::IW4::Hooks
     typedef std::int32_t(__cdecl* Com_TimeScaleMsec_t)(std::int32_t msec);
     Com_TimeScaleMsec_t Com_TimeScaleMsec_Trampoline = nullptr;
 
+    std::atomic<std::uint32_t> mainThreadFrames = 0;
+
+    std::uint32_t GetMainThreadFrames()
+    {
+        return mainThreadFrames;
+    }
+
     std::int32_t __cdecl Com_TimeScaleMsec_Hook(std::int32_t msec)
     {
         // the game's main thread, once a frame
+        ++mainThreadFrames;
         Demo::OnMainThreadFrame();
         RawMouse::OnMainThreadFrame();
 

@@ -14,6 +14,25 @@ namespace IWXMVM::IW4::Functions
         return reinterpret_cast<Dvar_FindVar_t>(Addresses::Dvar_FindVar)(terminated.c_str());
     }
 
+    // The mod the game runs (its fs_game dvar): "mods/<name>", empty for none
+    inline Structures::dvar_t* GetFsGameDvar()
+    {
+        return *reinterpret_cast<Structures::dvar_t**>(Addresses::FsGameDvarPointer);
+    }
+
+    inline std::string GetLoadedFsGame()
+    {
+        const auto fs_game = GetFsGameDvar();
+        return fs_game && fs_game->current.string ? fs_game->current.string : "";
+    }
+
+    // The game's main thread only
+    inline void SetDvarString(Structures::dvar_t* dvar, const std::string& value)
+    {
+        using Dvar_SetString_t = void(__cdecl*)(const Structures::dvar_t* dvar, const char* value);
+        reinterpret_cast<Dvar_SetString_t>(Addresses::Dvar_SetString)(dvar, value.c_str());
+    }
+
     // Adds a command to the game's command buffer, which its main thread runs on its next frame. Any thread: the game
     // takes the buffer's lock itself.
     inline void Cbuf_AddText(std::string command)

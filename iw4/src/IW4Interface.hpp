@@ -3,6 +3,7 @@
 #include "GameInterface.hpp"
 #include "Events.hpp"
 #include "Mod.hpp"
+#include "Components/DemoModLogic.hpp"
 
 #include "Addresses.hpp"
 #include "Binary.hpp"
@@ -306,15 +307,11 @@ namespace IWXMVM::IW4
                     }
                 }
 
-                // <game>\mods\<name>\demos
-                const auto game = std::filesystem::weakly_canonical(PathUtils::GetCurrentGameDirectory());
-                if (_stricmp(parent.filename().string().c_str(), "demos") == 0 &&
-                    std::filesystem::weakly_canonical(parent.parent_path().parent_path()) == game / "mods")
+                // A demo of a mod the game doesn't run: the Demo tab's notice offers to load the mod and play it
+                // (core's DemoLoader, by GetDemoFsGame and LoadMod)
+                if (const auto demoFsGame = Demo::GetFsGameOf(demoPath); !demoFsGame.empty())
                 {
-                    const auto mod = parent.parent_path().filename().string();
-                    playDemoError = std::format("it was recorded with the mod {0}, which isn't loaded. Load {0} from "
-                                                "the game's Mods menu, then load IW4iris again",
-                                                mod);
+                    playDemoError = Components::DemoModLogic::GetRefusal(demoFsGame, Functions::GetLoadedFsGame());
                     LOG_WARN("IW4 demo: not playing {}: {}", demoPath.filename().string(), playDemoError);
                     return;
                 }
@@ -347,6 +344,48 @@ namespace IWXMVM::IW4
         std::string GetPlayDemoError() final
         {
             return playDemoError;
+        }
+
+        // ---- mods --------------------------------------------------------------------------------------------------
+        // IW4x records a demo into the demos folder of the mod the game runs, and the game only finds it there while
+        // it runs that mod. The Demo tab tags each demo with its mod and switches the game's from its notice.
+
+        std::optional<std::string> GetLoadedFsGame() final
+        {
+            return Functions::GetLoadedFsGame();
+        }
+
+        // (any thread: from the demo's folder, nothing of the game's is read)
+        std::optional<std::string> GetDemoFsGame(const std::filesystem::path& demoPath) final
+        {
+            return Demo::GetFsGameOf(demoPath);
+        }
+
+        std::vector<std::filesystem::path> GetModFolders() final
+        {
+            return {std::filesystem::path(PathUtils::GetCurrentGameDirectory()) / "mods"};
+        }
+
+        // As IW4x's Mods menu does it (ModList::RunMod and ClearMods): the fs_game dvar is set, and restarting the
+        // renderer reloads the game's files with it. At the menu, on the game's main thread (the editor's frames run
+        // on it). The game makes its Direct3D device again, and the editor comes back with it.
+        void LoadMod(std::string_view fsGame) final
+        {
+            const auto fs_game = Functions::GetFsGameDvar();
+            if (!fs_game)
+            {
+                LOG_ERROR("IW4 mods: the game has no fs_game dvar, so '{}' can't be loaded", fsGame);
+                return;
+            }
+            LOG_INFO("IW4 mods: switching from '{}' to '{}' (fs_game, then vid_restart)", Functions::GetLoadedFsGame(),
+                     fsGame);
+            Functions::SetDvarString(fs_game, std::string(fsGame));
+            Functions::Cbuf_AddText("vid_restart");
+        }
+
+        std::optional<std::uint32_t> GetMainThreadFrames() final
+        {
+            return Hooks::GetMainThreadFrames();
         }
 
         // A demo core reads itself can be gone back in: one seen from its "demo" command, with its file found

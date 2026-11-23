@@ -31,4 +31,9 @@ namespace IWXMVM::IW4::Demo
 
     // The folders the "demo" command finds demos in now: <game>\userraw\demos, the loaded mod's and <game>\main's
     std::vector<std::filesystem::path> GetDemoFolders();
+
+    // The mod a demo was recorded with, as its fs_game ("mods/<name>"), empty for none: IW4x records a demo into
+    // the demos folder of the mod the game runs (<game>\mods\<name>\demos), and into userraw\demos without one, so
+    // the demo's folder tells. Any thread.
+    std::string GetFsGameOf(const std::filesystem::path& demoPath);
 }  // namespace IWXMVM::IW4::Demo

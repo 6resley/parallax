@@ -38,6 +38,11 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t Cbuf_AddText = 0x404B20;
     // dvar_t* Dvar_FindVar(const char* name), cdecl
     constexpr std::uintptr_t Dvar_FindVar = 0x4D5390;
+    // void Dvar_SetString(const dvar_t* dvar, const char* value), cdecl (Game::Dvar_SetString)
+    constexpr std::uintptr_t Dvar_SetString = 0x4A9580;
+    // dvar_t* fs_gameDirVar (Game::fs_gameDirVar): the mod the game runs, "mods/<name>", empty for none. IW4x's Mods
+    // menu sets it with Dvar_SetString and restarts the renderer (vid_restart), which reloads the game's files.
+    constexpr std::uintptr_t FsGameDvarPointer = 0x63D0CC0;
 
     // ---- functions the module hooks --------------------------------------------------------------------------------
     // Not in the IW4x client's source: found in the executable on 2026-11-22 from what they read and write.

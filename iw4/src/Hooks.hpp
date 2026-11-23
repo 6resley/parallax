@@ -21,6 +21,10 @@ namespace IWXMVM::IW4::Hooks
     // Once a frame of the editor's (core's OnFrame)
     void OnEditorFrame();
 
+    // How many frames the game's main thread has run since the mod was loaded (it runs none while it loads). Any
+    // thread.
+    std::uint32_t GetMainThreadFrames();
+
     // For core's rewinding (Components::Rewinding), on the game's main thread, from inside a read of the demo's file:
     // the client's clocks and snapshots go back to before the demo's first snapshot, then the game's own
     // CL_FirstSnapshot puts the client in the demo again

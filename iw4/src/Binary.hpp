@@ -43,6 +43,7 @@ namespace IWXMVM::IW4::Binary
         static constexpr Prologue PROLOGUES[] = {
             {"Cbuf_AddText", Addresses::Cbuf_AddText, {0x6A, 0x21, 0xE8, 0xD9, 0x76}},
             {"Dvar_FindVar", Addresses::Dvar_FindVar, {0x57, 0x8B, 0x7C, 0x24, 0x08}},
+            {"Dvar_SetString", Addresses::Dvar_SetString, {0x8B, 0x44, 0x24, 0x08, 0x56}},
             {"MainWndProc", Addresses::MainWndProc, {0x83, 0xEC, 0x38, 0x55, 0x56}},
             {"CG_CalcViewValues", Addresses::CG_CalcViewValues, {0xD9, 0xEE, 0x83, 0xEC, 0x14}},
             {"Com_TimeScaleMsec", Addresses::Com_TimeScaleMsec, {0x51, 0x8B, 0x54, 0x24, 0x08}},

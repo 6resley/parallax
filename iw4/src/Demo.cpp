@@ -147,13 +147,25 @@ namespace IWXMVM::IW4::Demo
     {
         const auto game = std::filesystem::path(PathUtils::GetCurrentGameDirectory());
         std::vector<std::filesystem::path> folders{game / "userraw" / "demos"};
-        if (const auto fs_game = Functions::FindDvar("fs_game");
-            fs_game && fs_game->current.string && *fs_game->current.string)
-        {
-            folders.push_back(game / fs_game->current.string / "demos");
-        }
+        if (const auto fsGame = Functions::GetLoadedFsGame(); !fsGame.empty())
+            folders.push_back(game / fsGame / "demos");
         folders.push_back(game / "main" / "demos");
         return folders;
+    }
+
+    std::string GetFsGameOf(const std::filesystem::path& demoPath)
+    {
+        // <game>\mods\<name>\demos\<demo>
+        std::error_code ignored;
+        const auto demos = std::filesystem::weakly_canonical(demoPath.parent_path(), ignored);
+        const auto mods = std::filesystem::weakly_canonical(
+            std::filesystem::path(PathUtils::GetCurrentGameDirectory()) / "mods", ignored);
+        if (_stricmp(demos.filename().string().c_str(), "demos") != 0 || !demos.has_parent_path())
+            return {};
+        const auto mod = demos.parent_path();
+        if (!mod.has_parent_path() || _stricmp(mod.parent_path().string().c_str(), mods.string().c_str()) != 0)
+            return {};
+        return "mods/" + mod.filename().string();
     }
 
     void BeforeDemoCommand()
