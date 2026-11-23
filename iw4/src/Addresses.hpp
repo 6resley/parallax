@@ -54,6 +54,32 @@ namespace IWXMVM::IW4::Addresses
     // void IN_MouseEvent(int buttons), cdecl (Game::IN_MouseEvent): the mouse buttons held now, as bits
     constexpr std::uintptr_t IN_MouseEvent = 0x4C84D0;
 
+    // ---- demo playback and rewinding -------------------------------------------------------------------------------
+
+    // void CL_PlayDemo_f(), cdecl: the "demo" command. It opens the file, names the demo (clc.demoName) and says one
+    // plays (clc.demoplaying); the file is read later, a message at a time, from the client's frames.
+    constexpr std::uintptr_t CL_PlayDemo_f = 0x5A86D0;
+    // int FS_Read(void* buffer, int len, int handle), cdecl (Game::FS_Read). A demo is read through clc.demoread
+    // (0x5A8660), which puts clc.demofile in place of its last argument and jumps here.
+    constexpr std::uintptr_t FS_Read = 0x4A04C0;
+    // CL_FirstSnapshot: the local client in esi, nothing on the stack. Puts the client's clock on the latest
+    // snapshot's and the client in the game (CA_ACTIVE).
+    constexpr std::uintptr_t CL_FirstSnapshot = 0x5A1CD0;
+    // its call of Con_TimeJumped(localClientNum, serverTime), which moves the times of the messages on screen
+    constexpr std::uintptr_t CL_FirstSnapshot_ConTimeJumpedCall = 0x5A1D30;
+
+    // gameState_t cls.gameState: the config strings (4,139 offsets, then 131,072 bytes of strings and their count),
+    // from CL_GetConfigString (0x44ADB0)
+    constexpr std::uintptr_t GameState = 0xAC077C;
+    constexpr std::uint32_t GameStateSize = 4139 * 4 + 131072 + 4;
+    // clSnapshot_t cl.snapshots[32], 0x314C bytes each with valid at +0x311C, from CL_GetSnapshot (0x46B7C0)
+    constexpr std::uintptr_t ClientSnapshots = 0xB34E74;
+    // CompassActor s_compassActors[26], 0x3C bytes each (Game::s_compassActors)
+    constexpr std::uintptr_t CompassActors = 0x7D7FA8;
+    constexpr std::uint32_t CompassActorsSize = 26 * 0x3C;
+    // cgs_t cgsArray[1] (Game::cgsArray)
+    constexpr std::uintptr_t ClientGlobalsStatic = 0x7ED3B8;
+
     // ---- client state ----------------------------------------------------------------------------------------------
 
     // clientUIActive_t clientUIActives[1]

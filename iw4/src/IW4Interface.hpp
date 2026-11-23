@@ -348,42 +348,57 @@ namespace IWXMVM::IW4
             return playDemoError;
         }
 
-        // not yet: going back in a demo comes with the timeline's milestone
+        // A demo core reads itself can be gone back in: one seen from its "demo" command, with its file found
+        // (Demo::IsReadByCore). Core goes back by giving the game the demo from its first snapshot again and letting
+        // it catch up to the time asked for.
         bool CanRewind() final
         {
-            return false;
+            return Demo::IsReadByCore();
         }
 
+        // IW4x runs the server commands that pile up while a demo is skipped through itself, after each of the demo's
+        // messages (its CL_ReadDemoNetworkPacketStub), so there is nothing to do here
         void ExecuteNewServerCommands() final
         {
         }
 
         void CL_FirstSnapshot() final
         {
+            Hooks::CL_FirstSnapshot();
         }
 
-        void ResetClientData(int) final
+        void ResetClientData(int serverTime) final
         {
+            Hooks::ResetClientData(serverTime);
         }
 
-        // The client's clock (cls.realtime) is the game's: core skips a demo forward by moving it on, and the demo
-        // catches up. The rest is scratch memory, never the game's: only core's rewinding writes through those, and
-        // the module has none of the game's to give yet (CanRewind is false).
+        // What core's rewinding saves at a demo's first snapshot and puts back when it returns to it, and the clocks
+        // it reads and moves. The players' client info and the killfeed aren't mapped yet, and the entities are left
+        // to the client game, which sets up everything in the first snapshot it gets anew (see ResetClientData).
         Types::PlaybackData GetPlaybackDataAddresses() const final
         {
-            static std::int32_t scratch[16]{};
-            const auto at = [](std::size_t i) { return reinterpret_cast<uintptr_t>(&scratch[i]); };
+            static std::int32_t unmapped = 0;
+            const auto unmappedAddress = reinterpret_cast<uintptr_t>(&unmapped);
+
+            const auto cl = Addresses::ClientActive;
+            const auto connection = Structures::GetClientConnection();
 
             Types::PlaybackData data{};
-            data.cl = {at(0), at(1), at(2), at(3)};
-            data.clc = {at(4), at(5), {at(6), 0}, 0};
-            data.cgs = {at(7)};
+            data.cl = {cl + Structures::ClientActiveOffsets::SnapServerTime,
+                       cl + Structures::ClientActiveOffsets::ServerTime,
+                       cl + Structures::ClientActiveOffsets::ParseEntitiesIndex,
+                       cl + Structures::ClientActiveOffsets::ParseClientsIndex};
+            data.clc = {reinterpret_cast<uintptr_t>(&connection->serverCommandSequence),
+                        reinterpret_cast<uintptr_t>(&connection->lastExecutedServerCommand),
+                        {reinterpret_cast<uintptr_t>(&connection->serverCommands), sizeof(connection->serverCommands)},
+                        0};
+            data.cgs = {Addresses::ClientGlobalsStatic + Structures::ClientGlobalsStaticOffsets::ServerCommandSequence};
             data.cls = {reinterpret_cast<uintptr_t>(Structures::GetRealtime())};
-            data.s_compassActors = {at(9), 0};
-            data.teamChatMsgs = {at(10), 0};
-            data.cg_entities = {at(11), 0};
-            data.clientInfo = {at(12), 0};
-            data.gameState = {at(13), 0};
+            data.s_compassActors = {Addresses::CompassActors, Addresses::CompassActorsSize};
+            data.teamChatMsgs = {0, 0};
+            data.cg_entities = {unmappedAddress, 0};
+            data.clientInfo = {unmappedAddress, 0};
+            data.gameState = {Addresses::GameState, Addresses::GameStateSize};
             data.killfeed = 0;
             return data;
         }

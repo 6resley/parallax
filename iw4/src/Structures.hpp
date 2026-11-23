@@ -131,10 +131,23 @@ namespace IWXMVM::IW4::Structures
         std::int32_t demoplaying;
         std::int32_t isTimeDemo;
         std::int32_t demowaiting;
+        void* demoread;
+        std::int32_t demofile;
+        std::int32_t timeDemoLog;
+        std::int32_t timeDemoFrames;
+        std::int32_t timeDemoStart;
+        std::int32_t timeDemoPrev;
+        std::int32_t timeDemoBaseTime;
     };
     static_assert(offsetof(clientConnection_t, serverAddress) == 0x10);
+    static_assert(offsetof(clientConnection_t, serverMessageSequence) == 0x2013C);
+    static_assert(offsetof(clientConnection_t, serverCommandSequence) == 0x20140);
+    static_assert(offsetof(clientConnection_t, lastExecutedServerCommand) == 0x20144);
+    static_assert(offsetof(clientConnection_t, serverCommands) == 0x20148);
     static_assert(offsetof(clientConnection_t, demoName) == 0x40150);
     static_assert(offsetof(clientConnection_t, demoplaying) == 0x40194);
+    static_assert(offsetof(clientConnection_t, demofile) == 0x401A4);
+    static_assert(offsetof(clientConnection_t, timeDemoBaseTime) == 0x401B8);
 
     struct WinVars_t
     {
@@ -156,9 +169,31 @@ namespace IWXMVM::IW4::Structures
     {
         constexpr std::uintptr_t SnapServerTime = 0x8 + 0x311C + 0x8;  // cl.snap.serverTime
         constexpr std::uintptr_t ServerTime = 0x8 + 0x314C + 0x4;      // cl.serverTime
+        // what follows it, as CL_FirstSnapshot (0x5A1CD0) and CL_GetSnapshot (0x46B7C0) write and read them
+        constexpr std::uintptr_t OldServerTime = ServerTime + 0x4;
+        constexpr std::uintptr_t OldFrameServerTime = ServerTime + 0x8;
+        constexpr std::uintptr_t ServerTimeDelta = ServerTime + 0xC;
+        constexpr std::uintptr_t OldSnapServerTime = ServerTime + 0x10;
+        // (extrapolatedSnapshot, newSnapshots, serverId and mapname[64] between)
+        constexpr std::uintptr_t ParseEntitiesIndex = ServerTime + 0x60;
+        constexpr std::uintptr_t ParseClientsIndex = ServerTime + 0x64;
     }  // namespace ClientActiveOffsets
     static_assert(ClientActiveOffsets::SnapServerTime == 0x312C);
     static_assert(ClientActiveOffsets::ServerTime == 0x3158);
+    static_assert(ClientActiveOffsets::ServerTimeDelta == 0x3164);
+    static_assert(ClientActiveOffsets::ParseEntitiesIndex == 0x31B8);
+
+    // cl.snapshots[32]
+    constexpr std::size_t PACKET_BACKUP = 32;
+    constexpr std::uintptr_t CLIENT_SNAPSHOT_SIZE = 0x314C;
+    constexpr std::uintptr_t CLIENT_SNAPSHOT_VALID = 0x311C;
+
+    // cgs_t: viewX, viewY, viewWidth, viewHeight, viewAspect, then these
+    namespace ClientGlobalsStaticOffsets
+    {
+        constexpr std::uintptr_t ServerCommandSequence = 0x14;
+        constexpr std::uintptr_t ProcessedSnapshotNum = 0x18;
+    }  // namespace ClientGlobalsStaticOffsets
 
     // clientStatic_t: quit, hunkUsersStarted, servername[256], rendererStarted, soundStarted, uiStarted, frametime,
     // frametime_base, then realtime
@@ -194,6 +229,13 @@ namespace IWXMVM::IW4::Structures
     // cg_s (0xFD540 bytes), by offset
     namespace ClientGlobalsOffsets
     {
+        // (read from a demo playing in the owner's game, 2026-11-22: the snapshot's number and time, and pointers to
+        // cg.activeSnapshots[0] and [1], which start at +0x3378)
+        constexpr std::uintptr_t LatestSnapshotNum = 0x3368;
+        constexpr std::uintptr_t LatestSnapshotTime = 0x336C;
+        constexpr std::uintptr_t Snap = 0x3370;
+        constexpr std::uintptr_t NextSnap = 0x3374;
+        constexpr std::uintptr_t LandTime = 0x6A770;
         constexpr std::uintptr_t Time = 0x6A758;
         constexpr std::uintptr_t Refdef = 0x6A778;
         constexpr std::uintptr_t RefdefViewAngles = 0x6E6D8;

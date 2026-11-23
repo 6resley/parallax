@@ -48,6 +48,11 @@ namespace IWXMVM::IW4::Binary
             {"Com_TimeScaleMsec", Addresses::Com_TimeScaleMsec, {0x51, 0x8B, 0x54, 0x24, 0x08}},
             {"CL_MouseEvent", Addresses::CL_MouseEvent, {0xF6, 0x05, 0x38, 0xC5, 0xB2}},
             {"IN_MouseEvent", Addresses::IN_MouseEvent, {0x80, 0x3D, 0x4D, 0xD6, 0x49}},
+            {"CL_PlayDemo_f", Addresses::CL_PlayDemo_f, {0xA1, 0xD0, 0xC5, 0xAA, 0x01}},
+            {"FS_Read", Addresses::FS_Read, {0x51, 0x8B, 0x44, 0x24, 0x10}},
+            {"CL_FirstSnapshot", Addresses::CL_FirstSnapshot, {0x83, 0xEC, 0x0C, 0xF6, 0x05}},
+            {"CL_FirstSnapshot's call of Con_TimeJumped", Addresses::CL_FirstSnapshot_ConTimeJumpedCall,
+             {0xE8, 0xAB, 0xAA, 0xEA, 0xFF}},
         };
         for (const auto& prologue : PROLOGUES)
         {

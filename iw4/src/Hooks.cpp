@@ -4,8 +4,10 @@
 #include "Mod.hpp"
 #include "Components/CameraManager.hpp"
 #include "Components/Playback.hpp"
+#include "Components/Rewinding.hpp"
 #include "Utilities/HookManager.hpp"
 #include "Utilities/MathUtils.hpp"
+#include "Utilities/Patches.hpp"
 
 #include "Addresses.hpp"
 #include "Demo.hpp"
@@ -47,6 +49,107 @@ namespace IWXMVM::IW4::Hooks
         }
 
         return Components::Playback::CalculatePlaybackDelta(msec);
+    }
+
+    // ---- demo file -------------------------------------------------------------------------------------------------
+
+    // The "demo" command, from the game's console, IW4x's own demo menu or the editor's Demo tab (which queues one):
+    // the one place a demo starts, before any of its file is read
+    typedef void(__cdecl* CL_PlayDemo_f_t)();
+    CL_PlayDemo_f_t CL_PlayDemo_f_Trampoline = nullptr;
+
+    void __cdecl CL_PlayDemo_f_Hook()
+    {
+        Demo::BeforeDemoCommand();
+        // (a demo it doesn't find ends in the game's error, which doesn't come back here: the frame hook then sees
+        // that nothing plays)
+        CL_PlayDemo_f_Trampoline();
+        Demo::AfterDemoCommand();
+    }
+
+    // Every read of a file. A demo's go to core, which reads the file itself and gives the game what it would have
+    // read, until it is asked to go back: then it gives the game the demo from its start again
+    // (Components::Rewinding). Only for a demo seen from its start, as core begins at the file's.
+    typedef std::int32_t(__cdecl* FS_Read_t)(void* buffer, std::int32_t len, std::int32_t handle);
+    FS_Read_t FS_Read_Trampoline = nullptr;
+
+    std::int32_t __cdecl FS_Read_Hook(void* buffer, std::int32_t len, std::int32_t handle)
+    {
+        const auto connection = Structures::GetClientConnection();
+        if (handle == 0 || !connection->demoplaying || handle != connection->demofile || !Demo::IsReadByCore())
+            return FS_Read_Trampoline(buffer, len, handle);
+
+        const auto result = Components::Rewinding::FS_Read(buffer, len);
+        if (result == -1)
+            return FS_Read_Trampoline(buffer, len, handle);
+        return result;
+    }
+
+    // ---- rewinding -------------------------------------------------------------------------------------------------
+
+    // CL_FirstSnapshot's call of Con_TimeJumped is left out while a rewind calls it, as the other games' modules do
+    Patches::NopPatch<5>& GetConTimeJumpedPatch()
+    {
+        static Patches::NopPatch<5> patch{Addresses::CL_FirstSnapshot_ConTimeJumpedCall,
+                                          Patches::PatchApplySetting::Deferred};
+        return patch;
+    }
+
+    // The game's own: puts the client's clock on the latest snapshot's time and the client in the game. The local
+    // client goes in esi.
+    void CL_FirstSnapshot()
+    {
+        static std::uintptr_t function = Addresses::CL_FirstSnapshot;
+
+        GetConTimeJumpedPatch().Apply();
+        __asm
+        {
+            pushad
+            xor esi, esi
+            call function
+            popad
+        }
+        GetConTimeJumpedPatch().Revert();
+    }
+
+    // What the client keeps of the demo's time, put back to before its first snapshot. The demo's file is at its
+    // first snapshot again when core calls this, and CL_FirstSnapshot follows.
+    void ResetClientData(std::int32_t serverTime)
+    {
+        const auto at = [](std::uintptr_t address) -> std::int32_t& { return *reinterpret_cast<std::int32_t*>(address); };
+
+        // the snapshots kept are from later in the demo: none may be taken as the base of one read again
+        for (std::size_t i = 0; i < Structures::PACKET_BACKUP; ++i)
+            at(Addresses::ClientSnapshots + i * Structures::CLIENT_SNAPSHOT_SIZE + Structures::CLIENT_SNAPSHOT_VALID) = 0;
+
+        const auto cl = Addresses::ClientActive;
+        at(cl + Structures::ClientActiveOffsets::SnapServerTime) = serverTime;
+        at(cl + Structures::ClientActiveOffsets::ServerTime) = 0;
+        at(cl + Structures::ClientActiveOffsets::OldServerTime) = 0;
+        at(cl + Structures::ClientActiveOffsets::OldFrameServerTime) = 0;
+        at(cl + Structures::ClientActiveOffsets::ServerTimeDelta) = 0;
+        at(cl + Structures::ClientActiveOffsets::OldSnapServerTime) = 0;
+
+        const auto connection = Structures::GetClientConnection();
+        connection->timeDemoFrames = 0;
+        connection->timeDemoStart = 0;
+        connection->timeDemoPrev = 0;
+        connection->timeDemoBaseTime = 0;
+
+        *Structures::GetRealtime() = 0;
+
+        at(Addresses::ClientGlobalsStatic + Structures::ClientGlobalsStaticOffsets::ProcessedSnapshotNum) = 0;
+
+        // The client game takes the next snapshot as its first (cg.snap null), which sets up everything in it anew
+        const auto cg = Addresses::ClientGlobals;
+        at(cg + Structures::ClientGlobalsOffsets::LatestSnapshotNum) = 0;
+        at(cg + Structures::ClientGlobalsOffsets::LatestSnapshotTime) = 0;
+        at(cg + Structures::ClientGlobalsOffsets::Snap) = 0;
+        at(cg + Structures::ClientGlobalsOffsets::NextSnap) = 0;
+        // (the gun in front of the view dips by how long ago the player landed: a landing still to come moved it away)
+        at(cg + Structures::ClientGlobalsOffsets::LandTime) = 0;
+
+        LOG_DEBUG("IW4 rewind: the client's clocks and snapshots are reset, back to server time {}", serverTime);
     }
 
     // ---- view ------------------------------------------------------------------------------------------------------
@@ -301,5 +404,12 @@ namespace IWXMVM::IW4::Hooks
                                 reinterpret_cast<std::uintptr_t*>(&IN_MouseEvent_Trampoline));
         LOG_INFO("IW4 hooks: mouse (CL_MouseEvent at {:X}, IN_MouseEvent at {:X})", Addresses::CL_MouseEvent,
                  Addresses::IN_MouseEvent);
+
+        HookManager::CreateHook(Addresses::CL_PlayDemo_f, reinterpret_cast<std::uintptr_t>(CL_PlayDemo_f_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CL_PlayDemo_f_Trampoline));
+        HookManager::CreateHook(Addresses::FS_Read, reinterpret_cast<std::uintptr_t>(FS_Read_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&FS_Read_Trampoline));
+        LOG_INFO("IW4 hooks: demo file (CL_PlayDemo_f at {:X}, FS_Read at {:X})", Addresses::CL_PlayDemo_f,
+                 Addresses::FS_Read);
     }
 }  // namespace IWXMVM::IW4::Hooks

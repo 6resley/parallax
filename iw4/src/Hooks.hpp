@@ -17,4 +17,10 @@ namespace IWXMVM::IW4::Hooks
 
     // The camera changed: third person and the HUD follow it. Render thread (core's OnCameraChanged).
     void OnCameraChanged();
+
+    // For core's rewinding (Components::Rewinding), on the game's main thread, from inside a read of the demo's file:
+    // the client's clocks and snapshots go back to before the demo's first snapshot, then the game's own
+    // CL_FirstSnapshot puts the client in the demo again
+    void ResetClientData(std::int32_t serverTime);
+    void CL_FirstSnapshot();
 }  // namespace IWXMVM::IW4::Hooks

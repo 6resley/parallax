@@ -5,18 +5,28 @@
 // The demo the game plays: when it starts and ends, where its file is, how long it is and how far in the game is.
 //
 // IW4 has the classic demo player (the "demo" command, a .dm_13 file read message by message), so there is no
-// theater to ask. The game's main thread is watched once a frame instead (Demo::OnMainThreadFrame, from the time
-// hook), which raises core's demo events as the state changes.
+// theater to ask. The demo command is hooked for a demo's start (Hooks), and the game's main thread is watched once
+// a frame for its first snapshot and its end (Demo::OnMainThreadFrame, from the time hook). Core's demo events are
+// raised as the state changes.
 
 namespace IWXMVM::IW4::Demo
 {
+    // main thread: around the game's "demo" command
+    void BeforeDemoCommand();
+    void AfterDemoCommand();
+
     // main thread, once a frame
     void OnMainThreadFrame();
 
     // Whether a demo plays and the client is in it (its first snapshot has come). Any thread.
     bool IsActive();
 
-    // Any thread. Empty, with no ticks, while no demo is active.
+    // Whether the demo that plays was seen from its start and its file is known, so that core reads the file in the
+    // game's place, which is what lets it go back in the demo (Components::Rewinding). Any thread.
+    bool IsReadByCore();
+
+    // Any thread. The name, file and length from the demo command on; the tick once the client is in the demo.
+    // Empty, with no ticks, while none plays.
     Types::DemoInfo GetInfo();
 
     // The folders the "demo" command finds demos in now: <game>\userraw\demos, the loaded mod's and <game>\main's

@@ -23,11 +23,18 @@ namespace IWXMVM::IW4::Demo
 
         // any thread
         std::atomic<bool> active = false;
+        std::atomic<bool> readByCore = false;
         std::atomic<std::uint32_t> gameTick = 0;
         std::atomic<std::uint32_t> endTick = 0;
         std::mutex mutex;
         std::string name;
         std::string path;
+
+        std::string GetGameDemoName()
+        {
+            const auto connection = Structures::GetClientConnection();
+            return std::string(connection->demoName, strnlen(connection->demoName, sizeof(connection->demoName)));
+        }
 
         // The file of the demo the game plays, by the name the game has for it (clc.demoName), which the "demo"
         // command was given: without the folder and, as recorded by IW4x, without the extension
@@ -72,68 +79,67 @@ namespace IWXMVM::IW4::Demo
             return std::nullopt;
         }
 
-        void OnStarted()
+        void Clear()
         {
-            const auto connection = Structures::GetClientConnection();
-            LOG_INFO("IW4 demo: the game started playing \"{}\"",
-                     std::string(connection->demoName, strnlen(connection->demoName, sizeof(connection->demoName))));
-
             boundsKnown = false;
             active = false;
+            readByCore = false;
             gameTick = 0;
             endTick = 0;
-            {
-                std::lock_guard lock(mutex);
-                name.clear();
-                path.clear();
-            }
-
-            Events::Invoke(EventType::PreDemoLoad);
-            Events::Invoke(EventType::PostDemoLoad);
+            std::lock_guard lock(mutex);
+            name.clear();
+            path.clear();
         }
 
-        void OnFirstSnapshot()
+        // The game says a demo plays: its name is known and its file is found, before the game has read any of it
+        // when the demo command was seen (fromCommand), which is when core may read the file in the game's place.
+        void OnStarted(bool fromCommand)
         {
-            const auto connection = Structures::GetClientConnection();
-            const std::string demoName(connection->demoName, strnlen(connection->demoName, sizeof(connection->demoName)));
-
-            startTime = Structures::GetSnapServerTime();
+            const auto demoName = GetGameDemoName();
             const auto file = FindFile(demoName);
             const auto length = file.empty() ? std::nullopt : ReadLength(file);
 
+            Clear();
             {
                 std::lock_guard lock(mutex);
                 name = std::filesystem::path(demoName).filename().string();
                 path = file.string();
             }
             endTick = std::max<std::uint32_t>(length.value_or(UNKNOWN_LENGTH), 1);
+            readByCore = fromCommand && !file.empty();
+            wasPlaying = true;
+
+            if (file.empty())
+                LOG_WARN("IW4 demo: \"{}\" plays, but its file wasn't found in the demo folders: it can't be rewound",
+                         demoName);
+            else if (!fromCommand)
+                LOG_WARN("IW4 demo: \"{}\" was playing already when the mod came to it: it can't be rewound (play it "
+                         "again for that)",
+                         demoName);
+            if (length)
+                LOG_INFO("IW4 demo: \"{}\" starts, {} ms long ({})", demoName, *length, file.string());
+            else
+                LOG_WARN("IW4 demo: \"{}\" starts; its length isn't known (no .json beside it), so the timeline is "
+                         "given {} minutes",
+                         demoName, UNKNOWN_LENGTH / 60000);
+        }
+
+        void OnFirstSnapshot()
+        {
+            startTime = Structures::GetSnapServerTime();
             gameTick = 0;
             boundsKnown = true;
             active = true;
 
-            if (file.empty())
-                LOG_WARN("IW4 demo: \"{}\" plays, but its file wasn't found in the demo folders", demoName);
-            if (length)
-                LOG_INFO("IW4 demo: \"{}\" is in the game at server time {}, {} ms long ({})", demoName, startTime,
-                         *length, file.string());
-            else
-                LOG_WARN("IW4 demo: \"{}\" is in the game at server time {}; its length isn't known (no .json beside "
-                         "it), so the timeline is given {} minutes",
-                         demoName, startTime, UNKNOWN_LENGTH / 60000);
-
+            LOG_INFO("IW4 demo: in the game at server time {}", startTime);
             Events::Invoke(EventType::OnDemoBoundsDetermined);
         }
 
         void OnEnded()
         {
             LOG_INFO("IW4 demo: the demo ended at tick {} of {}", gameTick.load(), endTick.load());
-            boundsKnown = false;
-            active = false;
-            gameTick = 0;
-            endTick = 0;
-            std::lock_guard lock(mutex);
-            name.clear();
-            path.clear();
+            Clear();
+            wasPlaying = false;
         }
     }  // namespace
 
@@ -150,14 +156,40 @@ namespace IWXMVM::IW4::Demo
         return folders;
     }
 
+    void BeforeDemoCommand()
+    {
+        // core lets go of the demo before (its file, its keyframes, its rewind point)
+        Events::Invoke(EventType::PreDemoLoad);
+    }
+
+    void AfterDemoCommand()
+    {
+        // (the command printed its usage, or refused: nothing new plays)
+        if (!Structures::GetClientConnection()->demoplaying)
+        {
+            if (wasPlaying)
+                OnEnded();
+            return;
+        }
+
+        OnStarted(true);
+        Events::Invoke(EventType::PostDemoLoad);
+    }
+
     void OnMainThreadFrame()
     {
         const bool playing = Structures::GetClientConnection()->demoplaying != 0;
         if (playing && !wasPlaying)
-            OnStarted();
+        {
+            // a demo the command hook didn't see start: one that played already as the mod was loaded
+            Events::Invoke(EventType::PreDemoLoad);
+            OnStarted(false);
+            Events::Invoke(EventType::PostDemoLoad);
+        }
         else if (!playing && wasPlaying)
+        {
             OnEnded();
-        wasPlaying = playing;
+        }
 
         if (!playing)
             return;
@@ -174,6 +206,7 @@ namespace IWXMVM::IW4::Demo
         if (!inGame)
             return;
 
+        // (during a rewind the clock is 0 for a moment: the tick stays where it was until the demo is back)
         const auto serverTime = Structures::GetServerTime();
         if (serverTime >= startTime)
         {
@@ -199,12 +232,14 @@ namespace IWXMVM::IW4::Demo
         return active;
     }
 
+    bool IsReadByCore()
+    {
+        return readByCore;
+    }
+
     Types::DemoInfo GetInfo()
     {
         Types::DemoInfo info{};
-        if (!active)
-            return info;
-
         {
             std::lock_guard lock(mutex);
             info.name = name;
