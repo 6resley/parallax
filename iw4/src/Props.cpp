@@ -101,6 +101,8 @@ namespace IWXMVM::IW4::Props
             {"R_AddDObjToScene", Addresses::R_AddDObjToScene, {0xD9, 0xEE, 0x83, 0xEC, 0x14, 0xD8, 0x5C, 0x24}},
             {"CG_LocationalTrace", Addresses::CG_LocationalTrace, {0x8B, 0x44, 0x24, 0x14, 0x8B, 0x4C, 0x24, 0x10}},
             {"DB_EnumXAssets", Addresses::DB_EnumXAssets, {0x68, 0x54, 0x8A, 0x6B, 0x01, 0xFF, 0x15, 0x8C}},
+            {"R_LinkDObjEntity", Addresses::R_LinkDObjEntity, {0xD9, 0x44, 0x24, 0x10, 0x53, 0x8B, 0x5C, 0x24}},
+            {"R_UnlinkEntity", Addresses::R_UnlinkEntity, {0x56, 0x8B, 0x74, 0x24, 0x0C, 0x57, 0x8B, 0x7C}},
         };
 
         // ---- state (the game's main thread) -------------------------------------------------------------------------
@@ -123,7 +125,14 @@ namespace IWXMVM::IW4::Props
             std::int32_t handle = -1;
             DObj* obj = nullptr;
             bool drawn = false;  // this frame
+            std::optional<glm::vec3> linkedAt;  // where it is in the map's visibility cells
         };
+
+        using R_LinkDObjEntity_t = void(__cdecl*)(std::int32_t localClientNum, std::uint32_t entnum,
+                                                  const float* origin, float radius);
+        using R_UnlinkEntity_t = void(__cdecl*)(std::int32_t localClientNum, std::uint32_t entnum);
+        constexpr std::size_t DOBJ_RADIUS = 0x7C;
+        constexpr float LINK_RADIUS_MARGIN = 16.0f;
         // by actor; 0 is the browser's preview
         std::map<std::uint32_t, Drawn> drawn;
         std::set<std::string> refused;  // models that couldn't be drawn, told once each
@@ -193,6 +202,8 @@ namespace IWXMVM::IW4::Props
         {
             if (prop.handle < 0 || !prop.obj || GetClientDObj(prop.handle) != prop.obj)
                 return;
+            if (prop.linkedAt)
+                reinterpret_cast<R_UnlinkEntity_t>(Addresses::R_UnlinkEntity)(0, prop.handle);
             reinterpret_cast<Com_SafeClientDObjFree_t>(Addresses::Com_SafeClientDObjFree)(prop.handle, 0);
             // (the game finds the entity as it left it, unless it has made the entity its own meanwhile)
             if (Entity(prop.handle)[CENTITY_NEXT_VALID] == 0)
@@ -362,6 +373,18 @@ namespace IWXMVM::IW4::Props
                 pose->origin[i] = point[i];
                 pose->angles[i] = angles[i];
             }
+            if (!prop.linkedAt || *prop.linkedAt != point)
+            {
+                CrashLog::SetNote("props: linking a model into the map's visibility cells");
+                const auto radius =
+                    *reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(prop.obj) + DOBJ_RADIUS) +
+                    LINK_RADIUS_MARGIN;
+                if (!prop.linkedAt)
+                    LOG_DEBUG("IW4 props: \"{}\" linked at {:.0f} {:.0f} {:.0f}, radius {:.0f}", name, point.x, point.y,
+                              point.z, radius);
+                reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, prop.handle, pose->origin, radius);
+                prop.linkedAt = point;
+            }
             float lightingOrigin[3] = {point.x, point.y, point.z + 32.0f};
             CrashLog::SetNote("props: adding a model to the frame's scene");
             reinterpret_cast<R_AddDObjToScene_t>(Addresses::R_AddDObjToScene)(prop.obj, pose, prop.handle, 0,
@@ -464,7 +487,9 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 props self-test: \"{}\", looking from {:.0f} {:.0f} {:.0f} along {:.2f} {:.2f} {:.2f}", model,
                          origin.x, origin.y, origin.z, forward.x, forward.y, forward.z);
                 CrashLog::SetNote("props self-test: tracing from the camera");
-                const auto ground = FindGround(origin, forward);
+                // (in the picture: what a ray a little below the middle of the view hits)
+                const auto ahead = Trace(origin, origin + glm::normalize(forward + glm::vec3(0, 0, -0.25f)) * 4000.0f);
+                const auto ground = ahead.hit ? std::optional(ahead.point) : std::nullopt;
                 if (!ground)
                 {
                     LOG_WARN("IW4 props self-test: no ground found");

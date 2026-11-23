@@ -122,6 +122,14 @@ namespace IWXMVM::IW4::Addresses
     // (0x586152). The scene is cleared for the frame by 0x50EDD0, which CG_DrawActiveFrame calls at 0x486976, before
     // CG_CalcViewValues.
     constexpr std::uintptr_t R_AddDObjToScene = 0x50B700;
+    // void R_LinkDObjEntity(int localClientNum, unsigned int entnum, const float* origin, float radius), cdecl: puts
+    // an entity in the map's visibility cells around a point; the renderer draws no entity's model that isn't in a
+    // cell it sees (a prop only added to the scene was never drawn, 2026-11-23). The game calls it for its own
+    // entities as they move (0x489DF9), with the model object's radius (the float at DObj+0x7C) and a little more.
+    constexpr std::uintptr_t R_LinkDObjEntity = 0x50F7F0;
+    // void R_UnlinkEntity(int localClientNum, unsigned int entnum), cdecl: takes it out of the cells again, as the
+    // game does for an entity that left the snapshot (0x45094E)
+    constexpr std::uintptr_t R_UnlinkEntity = 0x50F860;
     // int scene.sceneDObjCount and scene.sceneModelCount: what the frame's scene holds so far
     constexpr std::uintptr_t SceneDObjCount = 0x69A6698;
     constexpr std::uintptr_t SceneModelCount = 0x69B6870;
