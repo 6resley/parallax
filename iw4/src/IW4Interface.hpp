@@ -462,8 +462,10 @@ namespace IWXMVM::IW4
             return Types::Features_None;
         }
 
-        void SetFov(float) final
+        // the first person view's (the editor's cameras set theirs on the view itself)
+        void SetFov(float fov) final
         {
+            SetDvarFloat("cg_fov", fov);
         }
 
         Types::Sun GetSun() final
@@ -475,27 +477,91 @@ namespace IWXMVM::IW4
             return sun;
         }
 
+        // The game's own depth of field and film tweaks, by their dvars (the same ones CoD4 has, all found in this
+        // executable). r_dof_tweak and r_filmUseTweaks make the game take the dvars instead of what the map or the
+        // player's state asks for. A dvar that isn't there is left out rather than trusted.
+        static float DvarFloat(const char* name, float otherwise)
+        {
+            const auto dvar = Functions::FindDvar(name);
+            return dvar ? dvar->current.value : otherwise;
+        }
+        static bool DvarBool(const char* name, bool otherwise)
+        {
+            const auto dvar = Functions::FindDvar(name);
+            return dvar ? dvar->current.enabled : otherwise;
+        }
+        static void SetDvarFloat(const char* name, float value)
+        {
+            if (const auto dvar = Functions::FindDvar(name))
+            {
+                dvar->current.value = value;
+                dvar->modified = true;
+            }
+        }
+        static void SetDvarBool(const char* name, bool value)
+        {
+            if (const auto dvar = Functions::FindDvar(name))
+            {
+                dvar->current.enabled = value;
+                dvar->modified = true;
+            }
+        }
+        static glm::vec3 DvarVec3(const char* name, glm::vec3 otherwise)
+        {
+            const auto dvar = Functions::FindDvar(name);
+            return dvar ? glm::vec3(dvar->current.vector[0], dvar->current.vector[1], dvar->current.vector[2])
+                        : otherwise;
+        }
+        static void SetDvarVec3(const char* name, const glm::vec3& value)
+        {
+            if (const auto dvar = Functions::FindDvar(name))
+            {
+                for (int i = 0; i < 3; ++i)
+                    dvar->current.vector[i] = value[i];
+                dvar->modified = true;
+            }
+        }
+
         Types::DoF GetDof() final
         {
-            return Types::DoF{};
+            Types::DoF dof{};
+            dof.enabled = DvarBool("r_dof_tweak", false) && DvarBool("r_dof_enable", false);
+            dof.farBlur = DvarFloat("r_dof_farBlur", 1.8f);
+            dof.farStart = DvarFloat("r_dof_farStart", 1000.0f);
+            dof.farEnd = DvarFloat("r_dof_farEnd", 7000.0f);
+            dof.nearBlur = DvarFloat("r_dof_nearBlur", 6.0f);
+            dof.nearStart = DvarFloat("r_dof_nearStart", 10.0f);
+            dof.nearEnd = DvarFloat("r_dof_nearEnd", 60.0f);
+            dof.bias = DvarFloat("r_dof_bias", 0.5f);
+            return dof;
         }
 
         Types::Filmtweaks GetFilmtweaks() final
         {
             Types::Filmtweaks filmtweaks{};
-            filmtweaks.contrast = 1.0f;
-            filmtweaks.tintLight = glm::vec3(1.0f);
-            filmtweaks.tintDark = glm::vec3(1.0f);
+            filmtweaks.enabled = DvarBool("r_filmUseTweaks", false) && DvarBool("r_filmTweakEnable", false);
+            filmtweaks.brightness = DvarFloat("r_filmTweakBrightness", 0.0f);
+            filmtweaks.contrast = DvarFloat("r_filmTweakContrast", 1.4f);
+            filmtweaks.desaturation = DvarFloat("r_filmTweakDesaturation", 0.2f);
+            filmtweaks.tintLight = DvarVec3("r_filmTweakLightTint", glm::vec3(1.1f, 1.05f, 0.85f));
+            filmtweaks.tintDark = DvarVec3("r_filmTweakDarkTint", glm::vec3(0.7f, 0.85f, 1.0f));
+            filmtweaks.invert = DvarBool("r_filmTweakInvert", false);
             return filmtweaks;
         }
 
         Types::HudInfo GetHudInfo() final
         {
             Types::HudInfo hudInfo{};
-            hudInfo.show2DElements = true;
-            hudInfo.showPlayerHUD = true;
-            hudInfo.showShellshock = true;
-            hudInfo.showCrosshair = true;
+            hudInfo.show2DElements = DvarBool("cg_draw2D", true);
+            hudInfo.showPlayerHUD = !DvarBool("ui_hud_hardcore", false);
+            hudInfo.showShellshock = DvarBool("cg_drawShellshock", true);
+            hudInfo.showCrosshair = DvarBool("cg_drawCrosshair", true);
+            return FillHudDefaults(hudInfo);
+        }
+
+        // what the module can't turn off yet is reported shown
+        static Types::HudInfo FillHudDefaults(Types::HudInfo hudInfo)
+        {
             hudInfo.showScore = true;
             hudInfo.showIconsAndText = true;
             hudInfo.showBloodOverlay = true;
@@ -509,16 +575,39 @@ namespace IWXMVM::IW4
         {
         }
 
-        void SetDof(Types::DoF) final
+        void SetDof(Types::DoF dof) final
         {
+            SetDvarBool("r_dof_tweak", dof.enabled);
+            SetDvarBool("r_dof_enable", dof.enabled);
+            SetDvarFloat("r_dof_farBlur", dof.farBlur);
+            SetDvarFloat("r_dof_farStart", dof.farStart);
+            SetDvarFloat("r_dof_farEnd", dof.farEnd);
+            SetDvarFloat("r_dof_nearBlur", dof.nearBlur);
+            SetDvarFloat("r_dof_nearStart", dof.nearStart);
+            SetDvarFloat("r_dof_nearEnd", dof.nearEnd);
+            SetDvarFloat("r_dof_bias", dof.bias);
         }
 
-        void SetFilmtweaks(Types::Filmtweaks) final
+        void SetFilmtweaks(Types::Filmtweaks filmtweaks) final
         {
+            SetDvarBool("r_filmUseTweaks", filmtweaks.enabled);
+            SetDvarBool("r_filmTweakEnable", filmtweaks.enabled);
+            SetDvarFloat("r_filmTweakBrightness", filmtweaks.brightness);
+            SetDvarFloat("r_filmTweakContrast", filmtweaks.contrast);
+            SetDvarFloat("r_filmTweakDesaturation", filmtweaks.desaturation);
+            SetDvarVec3("r_filmTweakLightTint", filmtweaks.tintLight);
+            SetDvarVec3("r_filmTweakDarkTint", filmtweaks.tintDark);
+            SetDvarBool("r_filmTweakInvert", filmtweaks.invert);
         }
 
-        void SetHudInfo(Types::HudInfo) final
+        // The whole HUD stays off in the editor's own cameras (Hooks::OnCameraChanged), whatever is ticked here
+        void SetHudInfo(Types::HudInfo hudInfo) final
         {
+            const bool modCamera = Components::CameraManager::Get().GetActiveCamera()->IsModControlledCameraMode();
+            SetDvarBool("cg_draw2D", hudInfo.show2DElements && !modCamera);
+            SetDvarBool("ui_hud_hardcore", !hudInfo.showPlayerHUD);
+            SetDvarBool("cg_drawShellshock", hudInfo.showShellshock);
+            SetDvarBool("cg_drawCrosshair", hudInfo.showCrosshair);
         }
 
         bool HasKillfeedColors() final
