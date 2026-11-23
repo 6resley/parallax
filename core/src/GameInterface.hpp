@@ -400,6 +400,14 @@ namespace IWXMVM
             return false;
         }
 
+        // How many ticks (ms) of a demo the game takes in one frame when core skips it forward, after a rewind or as
+        // the timeline is dragged: a longer skip then goes a step a frame (Components::Rewinding). 0 for a game that
+        // takes a skip whole, however long.
+        virtual std::int32_t GetDemoSkipStep()
+        {
+            return 0;
+        }
+
         // Required for working rewinding
         virtual void CL_FirstSnapshot() = 0;
         virtual void ResetClientData(int serverTime) = 0;

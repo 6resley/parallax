@@ -203,7 +203,11 @@ namespace IWXMVM::Components::Playback
             return;
 
         if (delta > 0)
-            SkipDemoForward(static_cast<std::int32_t>(delta));
+        {
+            // (a game that takes a long skip a step a frame, see Rewinding::SkipForwardBy)
+            if (!Rewinding::SkipForwardBy(static_cast<std::int32_t>(delta)))
+                SkipDemoForward(static_cast<std::int32_t>(delta));
+        }
         else if (back)
             Rewinding::RewindBy(static_cast<std::int32_t>(delta));
     }

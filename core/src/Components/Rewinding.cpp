@@ -203,9 +203,18 @@ namespace IWXMVM::Components::Rewinding
 
         if (latestRewindTo > curTime)
         {
-            Components::Playback::SkipDemoForward(latestRewindTo - curTime);
+            // A game that can't take minutes of a demo in one frame (IW4 crashed on ten) is given a step a frame, and
+            // the skip stays under way until the demo is there
+            const auto remaining = latestRewindTo - curTime;
+            const auto step = Mod::GetGameInterface()->GetDemoSkipStep();
+            if (step > 0 && remaining > step)
+            {
+                Components::Playback::SkipDemoForward(step);
+                return true;
+            }
+            Components::Playback::SkipDemoForward(remaining);
         }
-        
+
         latestRewindTo = NOT_IN_USE;
         rewindTo.store(NOT_IN_USE);
 
@@ -217,6 +226,34 @@ namespace IWXMVM::Components::Rewinding
     bool IsRewinding()
     {
         return rewindTo.load() != NOT_IN_USE;
+    }
+
+    bool SkipForwardBy(std::int32_t ticks)
+    {
+        const auto step = Mod::GetGameInterface()->GetDemoSkipStep();
+        if (step <= 0 || ticks <= 0)
+            return false;
+
+        auto addresses = Mod::GetGameInterface()->GetPlaybackDataAddresses();
+        const auto target = *reinterpret_cast<int*>(addresses.cl.serverTime) + ticks;
+
+        const auto state = rewindTo.load();
+        // a skip under way goes on to the new place
+        if (state == SKIPPING_FORWARD)
+        {
+            latestRewindTo = target;
+            return true;
+        }
+        // (a rewind asked for and not carried out yet comes first)
+        if (state != NOT_IN_USE)
+            return true;
+        if (ticks <= step)
+            return false;
+
+        latestRewindTo = target;
+        rewindTo.store(SKIPPING_FORWARD);
+        LOG_DEBUG("Skipping forward {} ticks, {} a frame", ticks, step);
+        return true;
     }
 
     void RewindBy(std::int32_t ticks)

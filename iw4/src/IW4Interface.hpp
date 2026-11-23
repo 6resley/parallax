@@ -7,6 +7,7 @@
 
 #include "Addresses.hpp"
 #include "Binary.hpp"
+#include "CrashLog.hpp"
 #include "Demo.hpp"
 #include "Functions.hpp"
 #include "Hooks.hpp"
@@ -80,6 +81,7 @@ namespace IWXMVM::IW4
 
         void InstallHooksAndPatches() final
         {
+            CrashLog::Install();
             Hooks::Install();
         }
 
@@ -150,6 +152,7 @@ namespace IWXMVM::IW4
         void PrepareUnload() final
         {
             Hooks::PrepareUnload();
+            CrashLog::Remove();
         }
 
         // ---- renderer and window -----------------------------------------------------------------------------------
@@ -394,6 +397,15 @@ namespace IWXMVM::IW4
         bool CanRewind() final
         {
             return Demo::IsReadByCore();
+        }
+
+        // A second of the demo a frame. The game crashed when it was given ten minutes of an 18-minute Search and
+        // Destroy demo in one frame, after a rewind (2026-11-22). A second is 20 snapshots, which the client keeps
+        // (32) and the client game goes through one by one, so what happens in the demo meanwhile (rounds restarting,
+        // config strings, server commands) is played as it was, only fast.
+        std::int32_t GetDemoSkipStep() final
+        {
+            return 1000;
         }
 
         // IW4x runs the server commands that pile up while a demo is skipped through itself, after each of the demo's

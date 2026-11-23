@@ -11,8 +11,10 @@
 #include "Utilities/Patches.hpp"
 
 #include "Addresses.hpp"
+#include "CrashLog.hpp"
 #include "Demo.hpp"
 #include "Functions.hpp"
+#include "SeekPicture.hpp"
 #include "Structures.hpp"
 
 namespace IWXMVM::IW4::Hooks
@@ -22,6 +24,11 @@ namespace IWXMVM::IW4::Hooks
         void OnMainThreadFrame();
     }
 
+    // the mod unloads: what it changed in the game for a while goes back at the next frame
+    std::atomic<bool> unloading = false;
+    // whether the game's frame rate limit is lifted for a seek now (SeekSpeed), for the thread that unloads the mod
+    std::atomic<bool> seekSpeedLifted = false;
+
     // ---- time ------------------------------------------------------------------------------------------------------
 
     // The frame's milliseconds, after the game's own timescale. What it returns is what the server and the client
@@ -29,6 +36,35 @@ namespace IWXMVM::IW4::Hooks
     // frame (see Components::Playback::CalculatePlaybackDelta).
     typedef std::int32_t(__cdecl* Com_TimeScaleMsec_t)(std::int32_t msec);
     Com_TimeScaleMsec_t Com_TimeScaleMsec_Trampoline = nullptr;
+
+    // While the demo seeks (a rewind, or a long skip a step a frame) every frame is a second of the demo, so the
+    // frames' rate is how fast it gets there: the game's own limit (com_maxfps, 125 for the owner) is lifted for as
+    // long, to the most the game counts (a millisecond a frame). Main thread only.
+    namespace SeekSpeed
+    {
+        constexpr std::int32_t SEEK_MAX_FPS = 1000;
+        std::optional<std::int32_t> playersMaxFps;
+
+        void Update(bool seeking)
+        {
+            if (seeking == playersMaxFps.has_value())
+                return;
+            const auto com_maxfps = Functions::FindDvar("com_maxfps");
+            if (!com_maxfps)
+                return;
+            if (seeking)
+            {
+                playersMaxFps = com_maxfps->current.integer;
+                com_maxfps->current.integer = SEEK_MAX_FPS;
+            }
+            else
+            {
+                com_maxfps->current.integer = *playersMaxFps;
+                playersMaxFps.reset();
+            }
+            seekSpeedLifted = playersMaxFps.has_value();
+        }
+    }  // namespace SeekSpeed
 
     std::atomic<std::uint32_t> mainThreadFrames = 0;
 
@@ -46,9 +82,20 @@ namespace IWXMVM::IW4::Hooks
 
         msec = Com_TimeScaleMsec_Trampoline(msec);
 
+        SeekSpeed::Update(Demo::IsActive() && Components::Rewinding::IsRewinding() && !unloading);
+
         // only a demo's time is the editor's: a match is left to the game
         if (!Demo::IsActive())
             return msec;
+
+        // (for the crash log: what the demo was being made to do in this frame)
+        static bool wasRewinding = false;
+        if (const bool rewinding = Components::Rewinding::IsRewinding(); rewinding != wasRewinding)
+        {
+            if (!rewinding)
+                CrashLog::SetNote("a demo plays");
+            wasRewinding = rewinding;
+        }
 
         static std::optional<bool> wasPaused;
         if (const bool paused = Components::Playback::IsPaused(); wasPaused != paused)
@@ -159,6 +206,7 @@ namespace IWXMVM::IW4::Hooks
         at(cg + Structures::ClientGlobalsOffsets::LandTime) = 0;
 
         LOG_DEBUG("IW4 rewind: the client's clocks and snapshots are reset, back to server time {}", serverTime);
+        CrashLog::SetNote("rewind: the client was reset, the demo plays from its first snapshot again");
     }
 
     // ---- view ------------------------------------------------------------------------------------------------------
@@ -172,6 +220,12 @@ namespace IWXMVM::IW4::Hooks
 
     void OnEditorFrame()
     {
+        // (the picture is the device's: let go of on the thread that draws, before the mod goes)
+        if (unloading)
+            SeekPicture::Release();
+        else
+            SeekPicture::OnEditorFrame();
+
         const auto thread = GetCurrentThreadId();
         if (editorThreadId.exchange(thread) != thread)
         {
@@ -436,7 +490,8 @@ namespace IWXMVM::IW4::Hooks
     void PrepareUnload()
     {
         editorHasMouse = false;
-        for (int i = 0; i < 100 && RawMouse::isTaken; ++i)
+        unloading = true;
+        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted); ++i)
             Sleep(10);
         if (RawMouse::isTaken)
             LOG_ERROR("IW4 mouse: the game's thread didn't take its raw mouse input back in time");

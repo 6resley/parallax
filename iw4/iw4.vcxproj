@@ -113,9 +113,11 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\CrashLog.cpp" />
     <ClCompile Include="src\Demo.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Hooks.cpp" />
+    <ClCompile Include="src\SeekPicture.cpp" />
     <ClCompile Include="src\StdInclude.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
@@ -124,8 +126,10 @@
   <ItemGroup>
     <ClInclude Include="src\Addresses.hpp" />
     <ClInclude Include="src\Binary.hpp" />
+    <ClInclude Include="src\CrashLog.hpp" />
     <ClInclude Include="src\Demo.hpp" />
     <ClInclude Include="src\Hooks.hpp" />
+    <ClInclude Include="src\SeekPicture.hpp" />
     <ClInclude Include="src\Functions.hpp" />
     <ClInclude Include="src\IW4Interface.hpp" />
     <ClInclude Include="src\Structures.hpp" />
