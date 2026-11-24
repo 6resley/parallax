@@ -2040,6 +2040,23 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
+            // ("bones <name> <name>..." says which of those bones the first character drawn has)
+            if (body.starts_with("bones "))
+            {
+                std::istringstream words(body.substr(6));
+                std::string name, has, lacks;
+                while (words >> name && !Characters::built.empty())
+                {
+                    const auto string =
+                        reinterpret_cast<Characters::SL_FindString_t>(Addresses::SL_FindString)(name.c_str());
+                    std::uint8_t bone = 254;
+                    const bool found = string != 0 && reinterpret_cast<Characters::DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(
+                                                          Characters::built.begin()->second.obj, string, &bone);
+                    (found ? has : lacks) += name + " ";
+                }
+                LOG_INFO("IW4 actors: add-actor.txt: bones it has: {}; hasn't: {}", has, lacks);
+                return;
+            }
             if (body.starts_with("select "))
             {
                 const auto actors = Components::Actors::GetActors();

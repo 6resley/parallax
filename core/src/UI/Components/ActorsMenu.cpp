@@ -2882,7 +2882,8 @@ namespace IWXMVM::UI
     }
 
     // the bones posed most, by a name to show (the players' skeleton, which the campaign's bodies share)
-    constexpr std::array<std::pair<const char*, const char*>, 23> POSE_BONES{{
+    constexpr std::size_t POSE_BODY_BONES = 23, POSE_HAND_BONES = 15;
+    constexpr std::array<std::pair<const char*, const char*>, POSE_BODY_BONES + POSE_HAND_BONES * 2> POSE_BONES{{
         {"j_head", "Head"},
         {"j_neck", "Neck"},
         {"j_spine4", "Chest"},
@@ -2906,6 +2907,37 @@ namespace IWXMVM::UI
         {"j_ankle_ri", "Right foot"},
         {"j_ball_ri", "Right toes"},
         {"j_jaw", "Jaw"},
+        // the fingers: three joints each, from the hand out
+        {"j_thumb_le_1", "Left thumb 1 (base)"},
+        {"j_thumb_le_2", "Left thumb 2"},
+        {"j_thumb_le_3", "Left thumb 3 (tip)"},
+        {"j_index_le_1", "Left index 1 (base)"},
+        {"j_index_le_2", "Left index 2"},
+        {"j_index_le_3", "Left index 3 (tip)"},
+        {"j_mid_le_1", "Left middle 1 (base)"},
+        {"j_mid_le_2", "Left middle 2"},
+        {"j_mid_le_3", "Left middle 3 (tip)"},
+        {"j_ring_le_1", "Left ring 1 (base)"},
+        {"j_ring_le_2", "Left ring 2"},
+        {"j_ring_le_3", "Left ring 3 (tip)"},
+        {"j_pinky_le_1", "Left pinky 1 (base)"},
+        {"j_pinky_le_2", "Left pinky 2"},
+        {"j_pinky_le_3", "Left pinky 3 (tip)"},
+        {"j_thumb_ri_1", "Right thumb 1 (base)"},
+        {"j_thumb_ri_2", "Right thumb 2"},
+        {"j_thumb_ri_3", "Right thumb 3 (tip)"},
+        {"j_index_ri_1", "Right index 1 (base)"},
+        {"j_index_ri_2", "Right index 2"},
+        {"j_index_ri_3", "Right index 3 (tip)"},
+        {"j_mid_ri_1", "Right middle 1 (base)"},
+        {"j_mid_ri_2", "Right middle 2"},
+        {"j_mid_ri_3", "Right middle 3 (tip)"},
+        {"j_ring_ri_1", "Right ring 1 (base)"},
+        {"j_ring_ri_2", "Right ring 2"},
+        {"j_ring_ri_3", "Right ring 3 (tip)"},
+        {"j_pinky_ri_1", "Right pinky 1 (base)"},
+        {"j_pinky_ri_2", "Right pinky 2"},
+        {"j_pinky_ri_3", "Right pinky 3 (tip)"},
     }};
 
     // Pose (Features_ActorPose): a bone picked and turned from what the animation gives it, with keys. A bone with
@@ -2929,8 +2961,15 @@ namespace IWXMVM::UI
         if (ImGui::BeginCombo("##poseBone", shownBone != POSE_BONES.end() ? shownBone->second : bone.c_str(),
                               ImGuiComboFlags_HeightLarge))
         {
-            for (const auto& [name, description] : POSE_BONES)
+            for (std::size_t i = 0; i < POSE_BONES.size(); ++i)
             {
+                const auto& [name, description] = POSE_BONES[i];
+                if (i == 0)
+                    ImGui::SeparatorText("Body");
+                else if (i == POSE_BODY_BONES)
+                    ImGui::SeparatorText("Left fingers");
+                else if (i == POSE_BODY_BONES + POSE_HAND_BONES)
+                    ImGui::SeparatorText("Right fingers");
                 // (the ones turned already are marked)
                 const auto label = std::format("{}{}##{}", description, posed(name) != actor.pose.end() ? "  *" : "", name);
                 if (ImGui::Selectable(label.c_str(), bone == name))
@@ -2942,30 +2981,48 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Record("actors.pose.bone");
         ImGui::SetItemTooltip("The part of the body to turn. Ones marked * are turned already");
 
+        // a finger's joint: with Whole finger, its three joints are turned alike (a finger curls as one)
+        static bool wholeFinger = true;
+        const bool finger = shownBone != POSE_BONES.end() &&
+                            static_cast<std::size_t>(shownBone - POSE_BONES.begin()) >= POSE_BODY_BONES;
+        std::vector<std::string> targets{bone};
+        if (finger)
+        {
+            ImGui::Checkbox("Whole finger##poseWholeFinger", &wholeFinger);
+            ImGui::SetItemTooltip("On: all three joints of this finger are turned the same, so it curls as one.\n"
+                                  "Off: only the joint picked above is turned");
+            if (wholeFinger)
+            {
+                targets.clear();
+                for (const char joint : {'1', '2', '3'})
+                    targets.push_back(bone.substr(0, bone.size() - 1) + joint);
+            }
+        }
+
         auto found = posed(bone);
         auto angles = found != actor.pose.end() ? Types::EvaluatePose(found->keys, tick) : glm::vec3{};
-        const auto keyHere = [&] {
-            return found != actor.pose.end() ? std::ranges::find(found->keys, tick, &Types::ActorPoseKey::tick)
-                                             : std::vector<Types::ActorPoseKey>::iterator{};
-        };
         // puts the angles in the key at this time, adding one if asked (or if there is none to change)
         const auto set = [&](bool addKey) {
-            if (found == actor.pose.end())
+            for (const auto& name : targets)
             {
-                actor.pose.push_back({bone, {{tick, angles}}});
-                found = std::prev(actor.pose.end());
-                return;
+                const auto entry = posed(name);
+                if (entry == actor.pose.end())
+                {
+                    actor.pose.push_back({name, {{tick, angles}}});
+                    continue;
+                }
+                auto& keys = entry->keys;
+                if (const auto here = std::ranges::find(keys, tick, &Types::ActorPoseKey::tick); here != keys.end())
+                    here->angles = angles;
+                else if (keys.size() == 1 && !addKey)
+                    keys.front().angles = angles;
+                else
+                {
+                    keys.push_back({tick, angles});
+                    std::ranges::stable_sort(keys, {}, &Types::ActorPoseKey::tick);
+                }
             }
-            auto& keys = found->keys;
-            if (const auto here = keyHere(); here != keys.end())
-                here->angles = angles;
-            else if (keys.size() == 1 && !addKey)
-                keys.front().angles = angles;
-            else
-            {
-                keys.push_back({tick, angles});
-                std::ranges::stable_sort(keys, {}, &Types::ActorPoseKey::tick);
-            }
+            found = posed(bone);
         };
 
         Label("Rotation");
@@ -2989,7 +3046,9 @@ namespace IWXMVM::UI
         ImGui::BeginDisabled(found == actor.pose.end());
         if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset bone##poseReset"))
         {
-            actor.pose.erase(found);
+            std::erase_if(actor.pose, [&](const Types::ActorBonePose& each) {
+                return std::ranges::find(targets, each.bone) != targets.end();
+            });
             found = actor.pose.end();
         }
         ImGui::EndDisabled();
@@ -3018,7 +3077,12 @@ namespace IWXMVM::UI
                 ImGui::PopID();
                 if (removed)
                 {
-                    found->keys.erase(found->keys.begin() + static_cast<std::ptrdiff_t>(i));
+                    // (from each joint of a whole finger; a bone left with no key isn't posed)
+                    const auto at = key.tick;
+                    for (auto& each : actor.pose)
+                        if (std::ranges::find(targets, each.bone) != targets.end())
+                            std::erase_if(each.keys, [&](const Types::ActorPoseKey& one) { return one.tick == at; });
+                    std::erase_if(actor.pose, [](const Types::ActorBonePose& each) { return each.keys.empty(); });
                     break;
                 }
                 if (i + 1 < found->keys.size() &&
