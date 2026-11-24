@@ -2,6 +2,7 @@
 #include "Props.hpp"
 
 #include "Events.hpp"
+#include "Utilities/MathUtils.hpp"
 #include "Components/Actors.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
@@ -1046,12 +1047,20 @@ namespace IWXMVM::IW4::Props
             constexpr const char* DEFAULT_GUNS[] = {"weapon_m4", "weapon_m4_carbine", "weapon_m16", "weapon_scar_h",
                                                    "weapon_ak47_tactical", "weapon_ak47_classic", "weapon_famas"};
 
+            bool IsLoose(const Types::ActorProp& prop)
+            {
+                return glm::length(prop.offset) > 0.001f || glm::length(prop.angles) > 0.001f;
+            }
+
             std::vector<Attachment> GetAttachments(const Types::Actor& actor)
             {
                 std::vector<Attachment> attachments;
+                // (a prop moved or turned from its tag is drawn on its own, where the tag is: see DrawLooseProps)
                 for (const auto& prop : actor.props)
-                    if (models.contains(prop.model) && !prop.tag.empty())
+                    if (models.contains(prop.model) && !prop.tag.empty() && !IsLoose(prop))
                         attachments.emplace_back(prop.model, prop.tag);
+                if (std::ranges::any_of(actor.props, [](const auto& prop) { return prop.tag == GUN_TAG; }))
+                    return attachments;
                 if (std::ranges::any_of(attachments, [](const auto& each) { return each.second == GUN_TAG; }))
                     return attachments;
 
@@ -1188,6 +1197,47 @@ namespace IWXMVM::IW4::Props
                 return true;
             }
 
+            // The props moved or turned from their tags: each a model of its own (as the scene's props are), put where
+            // the game has the tag's bone now, moved along the bone's axes by the prop's offset and turned from them
+            // by its angles. The bone is where the game's skeleton of the character has it.
+            using DObjGetBoneIndex_t = std::int32_t(__cdecl*)(const void* dobj, std::uint32_t name, std::uint8_t* index);
+            using CG_DObjGetWorldBoneMatrix_t = bool(__cdecl*)(void* entity, void* dobj, std::int32_t boneIndex,
+                                                               float* axis, float* origin);
+
+            void DrawLooseProps(const Types::Actor& actor, const Built& slot)
+            {
+                for (std::size_t i = 0; i < actor.props.size() && i < 16; ++i)
+                {
+                    const auto& prop = actor.props[i];
+                    if (!IsLoose(prop) || prop.tag.empty())
+                        continue;
+                    const auto name = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(prop.tag.c_str());
+                    std::uint8_t bone = 254;
+                    if (name == 0 ||
+                        !reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, name, &bone))
+                        continue;
+                    float axis[9]{}, origin[3]{};
+                    CrashLog::SetNote("actors: finding the bone a prop is on");
+                    if (!reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
+                            Entity(slot.handle), slot.obj, bone, axis, origin))
+                        continue;
+
+                    // (the bone's forward, left and up in the world; the prop's own, from its angles, along those)
+                    const glm::vec3 forward(axis[0], axis[1], axis[2]), left(axis[3], axis[4], axis[5]),
+                        up(axis[6], axis[7], axis[8]);
+                    const auto point =
+                        glm::vec3(origin[0], origin[1], origin[2]) + forward * prop.offset.x + left * prop.offset.y +
+                        up * prop.offset.z;
+                    const auto local = MathUtils::AnglesToAxis(prop.angles);
+                    glm::mat3x3 world;
+                    for (int row = 0; row < 3; ++row)
+                        world[row] = forward * local[row][0] + left * local[row][1] + up * local[row][2];
+                    // (the scene's props are keyed by their actor: these by the character and the prop's place)
+                    const auto key = 0x80000000u | ((actor.id & 0xFFFFF) << 4) | static_cast<std::uint32_t>(i);
+                    Props::Draw(key, prop.model, point, MathUtils::AxisToAngles(world));
+                }
+            }
+
             void Draw(const Types::Actor& actor, std::uint32_t tick)
             {
                 auto found = built.find(actor.id);
@@ -1286,6 +1336,7 @@ namespace IWXMVM::IW4::Props
                 reinterpret_cast<R_AddDObjToScene_t>(Addresses::R_AddDObjToScene)(slot.obj, pose, slot.handle, 0,
                                                                                   lightingOrigin, 0.0f);
                 slot.drawn = true;
+                DrawLooseProps(actor, slot);
             }
 
             // ---- events: a gun's muzzle flash, and effects on a bone -------------------------------------------------
@@ -1306,6 +1357,47 @@ namespace IWXMVM::IW4::Props
                 const auto name = header.data ? *static_cast<const char**>(header.data) : nullptr;
                 if (name && name[0] && name[0] != ',')
                     static_cast<std::map<std::string, void*, std::less<>>*>(userdata)->emplace(name, header.data);
+            }
+
+            // the gunshot: the sound others hear of a rifle (the game's aliases named ..._fire_npc), an M4's or an
+            // M16's first
+            constexpr std::int32_t ASSET_TYPE_SOUND = 0xB;
+            using Com_PickSoundAlias_t = void*(__cdecl*)(const char* name);
+            using SND_PlaySoundAlias_t = std::int32_t(__cdecl*)(void* alias, std::int32_t entnum, const float* origin,
+                                                               std::int32_t timeshift, std::int32_t system);
+            std::set<std::string, std::less<>> sounds;
+            std::string gunSound;
+
+            void __cdecl CollectSound(XAssetHeader header, void* userdata)
+            {
+                const auto name = header.data ? *static_cast<const char**>(header.data) : nullptr;
+                if (name && name[0] && name[0] != ',')
+                    static_cast<std::set<std::string, std::less<>>*>(userdata)->emplace(name);
+            }
+
+            void FindGunSound()
+            {
+                gunSound.clear();
+                for (const auto wanted : {"weap_m4carbine_fire_npc", "weap_m4_fire_npc", "weap_m16_fire_npc"})
+                    if (gunSound.empty() && sounds.contains(wanted))
+                        gunSound = wanted;
+                for (const auto part : {"m4", "m16", "ak47", ""})
+                    for (const auto& name : sounds)
+                        if (gunSound.empty() && name.ends_with("_fire_npc") && name.find(part) != std::string::npos)
+                            gunSound = name;
+                LOG_INFO("IW4 actors: {} sounds loaded; a gun's shot is \"{}\"", sounds.size(), gunSound);
+            }
+
+            void PlaySound(const std::string& name, glm::vec3 point)
+            {
+                if (name.empty())
+                    return;
+                CrashLog::SetNote("actors: playing a sound");
+                const auto alias = reinterpret_cast<Com_PickSoundAlias_t>(Addresses::Com_PickSoundAlias)(name.c_str());
+                if (!alias)
+                    return;
+                const float origin[3] = {point.x, point.y, point.z};
+                reinterpret_cast<SND_PlaySoundAlias_t>(Addresses::SND_PlaySoundAlias)(alias, ENTITYNUM_NONE, origin, 0, 1);
             }
 
             void* FindMuzzleFlash()
@@ -1354,6 +1446,8 @@ namespace IWXMVM::IW4::Props
                                 LOG_INFO("IW4 actors: \"{}\" fires ({})", actor.name,
                                          flash ? "the game's muzzle flash on tag_flash" : "no muzzle flash is loaded");
                             PlayOn(found->second, flash, "tag_flash");
+                            if (found->second.linkedAt)
+                                PlaySound(gunSound, *found->second.linkedAt + glm::vec3(0.0f, 0.0f, 48.0f));
                         }
                         else if (fired.event->type == Types::ActorEventType::Hit ||
                                  fired.event->type == Types::ActorEventType::Effect)
@@ -1456,6 +1550,25 @@ namespace IWXMVM::IW4::Props
             if (body.starts_with("pack "))
             {
                 Packs::Request(body.substr(5));
+                return;
+            }
+            // ("prop <model> <tag> <x> <y> <z> <pitch> <yaw> <roll>" puts a prop on every actor's tag, moved and turned)
+            if (body.starts_with("prop "))
+            {
+                std::istringstream words(body.substr(5));
+                Types::ActorProp prop;
+                words >> prop.model >> prop.tag >> prop.offset.x >> prop.offset.y >> prop.offset.z >> prop.angles.x >>
+                    prop.angles.y >> prop.angles.z;
+                for (auto actor : Components::Actors::GetActors())
+                {
+                    if (!Characters::IsPerson(actor))
+                        continue;
+                    actor.props.push_back(prop);
+                    Components::Actors::Update(actor, false, "Test prop");
+                    LOG_INFO("IW4 actors: add-actor.txt: \"{}\" gets \"{}\" on {} ({} {} {}, turned {} {} {})", actor.name,
+                             prop.model, prop.tag, prop.offset.x, prop.offset.y, prop.offset.z, prop.angles.x,
+                             prop.angles.y, prop.angles.z);
+                }
                 return;
             }
             if (body == "fire")
@@ -1655,6 +1768,11 @@ namespace IWXMVM::IW4::Props
                                                                           &Characters::effects, false);
             for (const auto& [name, fx] : Characters::effects)
                 catalog.effects.push_back(name);
+            Characters::sounds.clear();
+            reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(Characters::ASSET_TYPE_SOUND,
+                                                                          Characters::CollectSound,
+                                                                          &Characters::sounds, false);
+            Characters::FindGunSound();
             Packs::AddToCatalog(catalog);
             LOG_INFO("IW4 actors: {} bodies, {} heads, {} animations, {} effects and {} team packs for the Actors tab",
                      bodies.size(), heads.size(), catalog.animations.size(), catalog.effects.size(),

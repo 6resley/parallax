@@ -150,6 +150,14 @@ namespace IWXMVM::IW4::Addresses
     // cdecl (Game::CG_PlayBoltedEffect): plays an effect that stays on a bone of a client handle's model object
     constexpr std::uintptr_t CG_PlayBoltedEffect = 0x430E10;
 
+    // snd_alias_t* Com_PickSoundAlias(const char* name), cdecl: one of a sound alias's variants, null for none (a jump
+    // to 0x4ABAD0; the client's own sounds by name go through it, 0x486931)
+    constexpr std::uintptr_t Com_PickSoundAlias = 0x4397D0;
+    // int SND_PlaySoundAlias(const snd_alias_t* alias, int entnum, const float* origin, int timeshift, int system),
+    // cdecl: plays it at a point in the world; the game's own calls pass 0 and 1 last, and 0x7FF for no entity
+    // (0x594932)
+    constexpr std::uintptr_t SND_PlaySoundAlias = 0x4E5E90;
+
     // int scene.sceneDObjCount and scene.sceneModelCount: what the frame's scene holds so far
     constexpr std::uintptr_t SceneDObjCount = 0x69A6698;
     constexpr std::uintptr_t SceneModelCount = 0x69B6870;

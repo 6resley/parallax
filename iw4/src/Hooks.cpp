@@ -70,6 +70,40 @@ namespace IWXMVM::IW4::Hooks
         }
     }  // namespace SeekSpeed
 
+    // The game draws a model in less detail the further it is from where it takes the view to be, and that isn't the
+    // editor's camera: with the camera away from the player, what was close to it was drawn as from far away (the
+    // owner's placed character looked low poly, 2026-11-24; the renderer's point was thousands of units from the
+    // camera). While a demo plays every model is drawn in its full detail (r_forceLod high, as movie configs set it),
+    // and the game's own setting comes back when none plays or the mod unloads. Main thread only.
+    namespace FullDetail
+    {
+        constexpr std::int32_t FORCE_LOD_HIGH = 0;
+        std::optional<std::int32_t> playersForceLod;
+        std::atomic<bool> forced = false;
+
+        void Update(bool wanted)
+        {
+            if (wanted == playersForceLod.has_value())
+                return;
+            const auto r_forceLod = Functions::FindDvar("r_forceLod");
+            if (!r_forceLod)
+                return;
+            if (wanted)
+            {
+                playersForceLod = r_forceLod->current.integer;
+                r_forceLod->current.integer = FORCE_LOD_HIGH;
+                LOG_INFO("IW4 detail: every model is drawn in full detail while the demo plays (r_forceLod was {})",
+                         *playersForceLod);
+            }
+            else
+            {
+                r_forceLod->current.integer = *playersForceLod;
+                playersForceLod.reset();
+            }
+            forced = playersForceLod.has_value();
+        }
+    }  // namespace FullDetail
+
     std::atomic<std::uint32_t> mainThreadFrames = 0;
 
     std::uint32_t GetMainThreadFrames()
@@ -123,6 +157,7 @@ namespace IWXMVM::IW4::Hooks
         msec = Com_TimeScaleMsec_Trampoline(msec);
 
         SeekSpeed::Update(Demo::IsActive() && Components::Rewinding::IsRewinding() && !unloading);
+        FullDetail::Update(Demo::IsActive() && !unloading);
 
         // only a demo's time is the editor's: a match is left to the game
         if (!Demo::IsActive())
@@ -663,7 +698,8 @@ namespace IWXMVM::IW4::Hooks
         editorHasMouse = false;
         unloading = true;
         Props::RequestUnload();
-        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted || !Props::IsReleased()); ++i)
+        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted || FullDetail::forced || !Props::IsReleased());
+             ++i)
             Sleep(10);
         if (RawMouse::isTaken)
             LOG_ERROR("IW4 mouse: the game's thread didn't take its raw mouse input back in time");
