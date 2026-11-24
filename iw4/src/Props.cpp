@@ -12,6 +12,7 @@
 #include "Components/CaptureManager.hpp"
 #include "Components/Rendering.hpp"
 #include "Utilities/HookManager.hpp"
+#include "UI/UIManager.hpp"
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
@@ -1466,9 +1467,6 @@ namespace IWXMVM::IW4::Props
             // about its own axes: every bone below it, worked out later in the frame for drawing, follows. Bones are
             // done from the root outwards, so a turned bone under a turned bone gets both.
             constexpr std::size_t DOBJ_SKEL_MAT = 0x78;  // DObjAnimMat* (0x20 each: quat x y z w, trans, weight)
-            // (for testing, by add-actor.txt's "bone": turns for every character, in degrees about the bone's axes)
-            std::map<std::string, glm::vec3, std::less<>> testPose;
-
             void PoseBones(const Built& slot, const std::map<std::string, glm::vec3, std::less<>>& turns)
             {
                 if (turns.empty())
@@ -1588,7 +1586,13 @@ namespace IWXMVM::IW4::Props
                 pose->angles[1] = placement.yaw;
                 pose->angles[2] = 0.0f;
                 // (with the entity where it stands: the skeleton is worked out from there)
-                PoseBones(slot, testPose);
+                if (!actor.pose.empty())
+                {
+                    std::map<std::string, glm::vec3, std::less<>> turns;
+                    for (const auto& bone : actor.pose)
+                        turns[bone.bone] = Types::EvaluatePose(bone.keys, tick);
+                    PoseBones(slot, turns);
+                }
                 if (!slot.linkedAt || glm::distance(*slot.linkedAt, placement.position) > 1.0f)
                 {
                     CrashLog::SetNote("actors: linking a character into the map's visibility cells");
@@ -2025,6 +2029,26 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
+            // ("tab demo|camera|look|scene|record" shows a tab of the side panel; "select <n>" selects the n-th actor)
+            if (body.starts_with("tab "))
+            {
+                constexpr std::array NAMES{"demo", "camera", "look", "scene", "record"};
+                for (std::size_t i = 0; i < NAMES.size(); ++i)
+                    if (body.substr(4) == NAMES[i])
+                        UI::UIManager::Get().SelectTab(static_cast<UI::Tab>(i),
+                                                       i == 3 ? UI::Page::Actors : UI::Page::None);
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
+            if (body.starts_with("select "))
+            {
+                const auto actors = Components::Actors::GetActors();
+                const auto index = static_cast<std::size_t>(std::atoi(body.c_str() + 7));
+                if (index < actors.size())
+                    Components::Actors::Select(actors[index].id);
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
             // ("bone <name> <x> <y> <z>" turns a bone of every character by degrees about its own axes; "bone clear")
             if (body.starts_with("bone "))
             {
@@ -2032,10 +2056,23 @@ namespace IWXMVM::IW4::Props
                 std::string name;
                 glm::vec3 degrees{};
                 words >> name >> degrees.x >> degrees.y >> degrees.z;
-                if (name == "clear")
-                    Characters::testPose.clear();
-                else
-                    Characters::testPose[name] = degrees;
+                // (as the Actors tab's Pose does it: a key at this time on that bone of every actor)
+                const auto tick = Components::Playback::GetActorTick();
+                for (auto actor : Components::Actors::GetActors())
+                {
+                    if (name == "clear")
+                        actor.pose.clear();
+                    else
+                    {
+                        auto bone = std::ranges::find(actor.pose, name, &Types::ActorBonePose::bone);
+                        if (bone == actor.pose.end())
+                            bone = actor.pose.insert(actor.pose.end(), {name, {}});
+                        std::erase_if(bone->keys, [&](const Types::ActorPoseKey& key) { return key.tick == tick; });
+                        bone->keys.push_back({tick, degrees});
+                        std::ranges::stable_sort(bone->keys, {}, &Types::ActorPoseKey::tick);
+                    }
+                    Components::Actors::Update(actor);
+                }
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }

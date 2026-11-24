@@ -2881,6 +2881,165 @@ namespace IWXMVM::UI
         }
     }
 
+    // the bones posed most, by a name to show (the players' skeleton, which the campaign's bodies share)
+    constexpr std::array<std::pair<const char*, const char*>, 23> POSE_BONES{{
+        {"j_head", "Head"},
+        {"j_neck", "Neck"},
+        {"j_spine4", "Chest"},
+        {"j_spineupper", "Upper back"},
+        {"j_spinelower", "Waist"},
+        {"j_mainroot", "Hips (whole body)"},
+        {"j_clavicle_le", "Left collar"},
+        {"j_shoulder_le", "Left upper arm"},
+        {"j_elbow_le", "Left forearm"},
+        {"j_wrist_le", "Left hand"},
+        {"j_clavicle_ri", "Right collar"},
+        {"j_shoulder_ri", "Right upper arm"},
+        {"j_elbow_ri", "Right forearm"},
+        {"j_wrist_ri", "Right hand"},
+        {"j_hip_le", "Left thigh"},
+        {"j_knee_le", "Left shin"},
+        {"j_ankle_le", "Left foot"},
+        {"j_ball_le", "Left toes"},
+        {"j_hip_ri", "Right thigh"},
+        {"j_knee_ri", "Right shin"},
+        {"j_ankle_ri", "Right foot"},
+        {"j_ball_ri", "Right toes"},
+        {"j_jaw", "Jaw"},
+    }};
+
+    // Pose (Features_ActorPose): a bone picked and turned from what the animation gives it, with keys. A bone with
+    // one key is turned so for the whole timeline; with Animate on (or a key added by hand), changing it at another
+    // time adds a key there and the bone eases between them.
+    void RenderPose(Types::Actor& actor)
+    {
+        if (!(Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ActorPose))
+            return;
+        static std::string bone = "j_shoulder_le";
+        static bool animate = false;
+        const auto tick = Components::Playback::GetActorTick();
+        const auto posed = [&](std::string_view name) {
+            return std::ranges::find(actor.pose, name, &Types::ActorBonePose::bone);
+        };
+
+        Label("Bone");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const auto shownBone =
+            std::ranges::find(POSE_BONES, bone, [](const auto& entry) { return std::string_view(entry.first); });
+        if (ImGui::BeginCombo("##poseBone", shownBone != POSE_BONES.end() ? shownBone->second : bone.c_str(),
+                              ImGuiComboFlags_HeightLarge))
+        {
+            for (const auto& [name, description] : POSE_BONES)
+            {
+                // (the ones turned already are marked)
+                const auto label = std::format("{}{}##{}", description, posed(name) != actor.pose.end() ? "  *" : "", name);
+                if (ImGui::Selectable(label.c_str(), bone == name))
+                    bone = name;
+                ImGui::SetItemTooltip("%s", name);
+            }
+            ImGui::EndCombo();
+        }
+        ImGuiEx::Keyframeable::Record("actors.pose.bone");
+        ImGui::SetItemTooltip("The part of the body to turn. Ones marked * are turned already");
+
+        auto found = posed(bone);
+        auto angles = found != actor.pose.end() ? Types::EvaluatePose(found->keys, tick) : glm::vec3{};
+        const auto keyHere = [&] {
+            return found != actor.pose.end() ? std::ranges::find(found->keys, tick, &Types::ActorPoseKey::tick)
+                                             : std::vector<Types::ActorPoseKey>::iterator{};
+        };
+        // puts the angles in the key at this time, adding one if asked (or if there is none to change)
+        const auto set = [&](bool addKey) {
+            if (found == actor.pose.end())
+            {
+                actor.pose.push_back({bone, {{tick, angles}}});
+                found = std::prev(actor.pose.end());
+                return;
+            }
+            auto& keys = found->keys;
+            if (const auto here = keyHere(); here != keys.end())
+                here->angles = angles;
+            else if (keys.size() == 1 && !addKey)
+                keys.front().angles = angles;
+            else
+            {
+                keys.push_back({tick, angles});
+                std::ranges::stable_sort(keys, {}, &Types::ActorPoseKey::tick);
+            }
+        };
+
+        Label("Rotation");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::DragFloat3("##poseAngles", &angles.x, 0.5f, -360.0f, 360.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp))
+            set(animate);
+        ImGuiEx::Keyframeable::Record("actors.pose.angles");
+        ImGui::SetItemTooltip("Drag each number left or right to turn the bone about one of its three axes. Which way "
+                              "a number bends it depends on the bone: try each. Ctrl+click to type");
+
+        ImGui::Checkbox("Animate##poseAnimate", &animate);
+        ImGui::SetItemTooltip("Off: the bone stays turned the same for the whole timeline.\nOn: changing Rotation at "
+                              "another time adds a key there, and the bone moves smoothly from key to key");
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_PLUS " Key here##poseKey"))
+            set(true);
+        ImGuiEx::Keyframeable::Record("actors.pose.key");
+        ImGui::SetItemTooltip("Adds a key at this time with the bone as it is turned now: it is like this here, "
+                              "whatever the keys before and after say");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(found == actor.pose.end());
+        if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset bone##poseReset"))
+        {
+            actor.pose.erase(found);
+            found = actor.pose.end();
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Takes every key off this bone: it is as the animation has it again");
+
+        // the bone's keys: a click goes to one, the bin takes it off
+        if (found != actor.pose.end() && found->keys.size() > 1)
+        {
+            Label("Keys");
+            ImGui::BeginGroup();
+            for (std::size_t i = 0; i < found->keys.size(); ++i)
+            {
+                const auto& key = found->keys[i];
+                ImGui::PushID(static_cast<int>(i));
+                const bool here = key.tick == tick;
+                if (here)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                if (ImGui::Button(FormatActorTime(key.tick).c_str()))
+                    JumpTo(key.tick);
+                if (here)
+                    ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("Goes to this key");
+                ImGui::SameLine(0.0f, 2.0f);
+                const bool removed = ImGui::Button(ICON_FA_TRASH "##poseKeyRemove");
+                ImGui::SetItemTooltip("Takes this key off");
+                ImGui::PopID();
+                if (removed)
+                {
+                    found->keys.erase(found->keys.begin() + static_cast<std::ptrdiff_t>(i));
+                    break;
+                }
+                if (i + 1 < found->keys.size() &&
+                    ImGui::GetItemRectMax().x + ImGui::GetFontSize() * 6.0f < ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
+                    ImGui::SameLine();
+            }
+            ImGui::EndGroup();
+        }
+
+        if (!actor.pose.empty())
+        {
+            if (ImGui::Button(std::format(ICON_FA_TRASH " Reset whole pose ({} bone{})##poseClear", actor.pose.size(),
+                                          actor.pose.size() == 1 ? "" : "s")
+                                  .c_str(),
+                              ImVec2(-FLT_MIN, 0)))
+                actor.pose.clear();
+            ImGuiEx::Keyframeable::Record("actors.pose.clear");
+            ImGui::SetItemTooltip("Takes every key off every bone of this actor");
+        }
+    }
+
     void ActorsMenu::RenderClips(Types::Actor& actor, const Catalog& catalog)
     {
         const auto tick = Components::Playback::GetActorTick();
@@ -6841,7 +7000,14 @@ namespace IWXMVM::UI
                 (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right)))
                 page = which;
         };
-        section(ICON_FA_SHIRT " Look", Page::Look, [&] { RenderLook(*actor, *catalog); });
+        // (Pose first, where a game has it: a section of its own, with nothing behind an Advanced)
+        if (Mod::GetGameInterface()->GetSupportedFeatures() & Types::Features_ActorPose)
+        {
+            ImGui::Dummy(ImVec2(0, 1));
+            if (ImGuiEx::CollapsingHeader(ICON_FA_HAND " Pose##sectionpose", ImGuiTreeNodeFlags_DefaultOpen))
+                RenderPose(*actor);
+        }
+        section(ICON_FA_SHIRT " Look", Page::Look,[&] { RenderLook(*actor, *catalog); });
         section(ICON_FA_ROUTE " Movement", Page::Movement, [&] { RenderMovement(*actor); });
         section(ICON_FA_FILM " Animation", Page::Animation, [&] { RenderClips(*actor, *catalog); });
         section(ICON_FA_BOLT " Events", Page::Events, [&] { RenderEvents(*actor, *catalog); });

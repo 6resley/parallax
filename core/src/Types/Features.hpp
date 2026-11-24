@@ -77,5 +77,8 @@ namespace IWXMVM::Types
         // The Look tab's Fog: the map's fog read and set in its place (GameInterface::GetMapFog and SetFog; IW4's
         // renderer fog)
         Features_Fog = 1 << 20,
+        // The Actors tab's Pose: an actor's bones turned from what its animations give them, with keys
+        // (Types::ActorBonePose; IW4's Props.cpp turns them in the game's skeleton)
+        Features_ActorPose = 1 << 21,
     };
 }  // namespace IWXMVM::Types

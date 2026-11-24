@@ -5906,6 +5906,9 @@ namespace IWXMVM::ActorLogic
             shift(event.tick);
         for (auto& key : actor.keys)
             shift(key.tick);
+        for (auto& bone : actor.pose)
+            for (auto& key : bone.keys)
+                shift(key.tick);
         Normalize(actor);
         return delta;
     }
@@ -6431,6 +6434,9 @@ namespace IWXMVM::ActorLogic
                 event.tick += delay;
             for (auto& key : copy.keys)
                 key.tick += delay;
+            for (auto& bone : copy.pose)
+                for (auto& key : bone.keys)
+                    key.tick += delay;
             copies.push_back(std::move(copy));
         }
         return copies;
@@ -6544,6 +6550,20 @@ namespace IWXMVM::ActorLogic
                   {"offset", {attachment.offset.x, attachment.offset.y, attachment.offset.z}},
                   {"yaw", attachment.yaw}}},
             });
+            // (posed bones alone: scenes without them stay as they were)
+            if (!actor.pose.empty())
+            {
+                json pose = json::array();
+                for (const auto& bone : actor.pose)
+                {
+                    json poseKeys = json::array();
+                    for (const auto& key : bone.keys)
+                        poseKeys.push_back(
+                            {{"tick", key.tick}, {"angles", {key.angles.x, key.angles.y, key.angles.z}}});
+                    pose.push_back({{"bone", bone.bone}, {"keys", poseKeys}});
+                }
+                list.back()["pose"] = pose;
+            }
             // (a flying killstreak's alone: scenes of others stay as they were)
             if (actor.flyHeight > 0.0f)
                 list.back()["flyHeight"] = actor.flyHeight;
@@ -6810,6 +6830,15 @@ namespace IWXMVM::ActorLogic
             }
             const auto vector = VectorFromJson;
             actor.props = PropsFromJson(node.value("props", json::array()));
+            for (const auto& boneNode : node.value("pose", json::array()))
+            {
+                Types::ActorBonePose bone{boneNode.value("bone", ""), {}};
+                for (const auto& keyNode : boneNode.value("keys", json::array()))
+                    bone.keys.push_back({keyNode.value("tick", 0u), vector(keyNode, "angles")});
+                std::ranges::stable_sort(bone.keys, {}, &Types::ActorPoseKey::tick);
+                if (!bone.bone.empty() && !bone.keys.empty())
+                    actor.pose.push_back(std::move(bone));
+            }
             if (const auto attachmentNode = node.value("attachment", json::object()); !attachmentNode.empty())
             {
                 auto& attachment = actor.attachment;

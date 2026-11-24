@@ -549,7 +549,8 @@ namespace IWXMVM::IW4
         Types::Features GetSupportedFeatures() final
         {
             // (the Actors tab, for its props alone so far: see Props.hpp)
-            return static_cast<Types::Features>(Types::Features_Actors | Types::Features_Fog);
+            return static_cast<Types::Features>(Types::Features_Actors | Types::Features_Fog |
+                                                Types::Features_ActorPose);
         }
 
         // the first person view's (the editor's cameras set theirs on the view itself)

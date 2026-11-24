@@ -354,6 +354,56 @@ namespace IWXMVM::Types
         bool operator==(const ActorProp&) const = default;
     };
 
+    // A bone of an actor turned from what its animations give it (Features_ActorPose): degrees about the bone's own
+    // axes, over time by its keys. One key holds for the whole timeline; before the first and after the last key it
+    // holds theirs; between two it eases from one to the next (see EvaluatePose)
+    struct ActorPoseKey
+    {
+        std::uint32_t tick = 0;
+        glm::vec3 angles{};  // degrees about the bone's x, y and z
+
+        bool operator==(const ActorPoseKey&) const = default;
+    };
+
+    struct ActorBonePose
+    {
+        std::string bone;                // the game's name, e.g. j_shoulder_le
+        std::vector<ActorPoseKey> keys;  // sorted by tick, one at least
+
+        bool operator==(const ActorBonePose&) const = default;
+    };
+
+    // What keys turn a bone by at a tick: held outside them, and between them along a curve through the keys that
+    // comes to rest at the first and the last (so two keys ease in and out)
+    inline glm::vec3 EvaluatePose(const std::vector<ActorPoseKey>& keys, std::uint32_t tick)
+    {
+        if (keys.empty())
+            return {};
+        if (tick <= keys.front().tick)
+            return keys.front().angles;
+        if (tick >= keys.back().tick)
+            return keys.back().angles;
+        std::size_t next = 1;
+        while (keys[next].tick <= tick)
+            ++next;
+        const auto& from = keys[next - 1];
+        const auto& to = keys[next];
+        const auto span = static_cast<float>(to.tick - from.tick);
+        if (span <= 0.0f)
+            return to.angles;
+        // (a key's slope: none at the ends, else from the key before to the key after)
+        const auto slope = [&](std::size_t at) {
+            if (at == 0 || at + 1 >= keys.size())
+                return glm::vec3{};
+            const auto over = static_cast<float>(keys[at + 1].tick - keys[at - 1].tick);
+            return over > 0.0f ? (keys[at + 1].angles - keys[at - 1].angles) / over : glm::vec3{};
+        };
+        const auto t = static_cast<float>(tick - from.tick) / span;
+        const auto t2 = t * t, t3 = t2 * t;
+        return (2 * t3 - 3 * t2 + 1) * from.angles + (t3 - 2 * t2 + t) * span * slope(next - 1) +
+               (-2 * t3 + 3 * t2) * to.angles + (t3 - t2) * span * slope(next);
+    }
+
     enum class ActorEventType
     {
         Fire,    // shoots its weapon: muzzle flash, sound, tracer and casing
@@ -693,6 +743,7 @@ namespace IWXMVM::Types
         std::vector<ActorEvent> events;  // sorted by tick
         ActorAttachment attachment;      // when it moves Attached
         std::vector<ActorProp> props;
+        std::vector<ActorBonePose> pose;  // the bones turned by hand (Features_ActorPose), one entry a bone
         std::optional<ActorEffect> effect;  // an effect in the scene's (see ActorKind::Effect); none for others
         std::optional<ActorLight> light;    // a light in the scene's (see ActorKind::Light); none for others
         std::optional<ActorPlacedProp> placedProp;  // a prop in the scene's (see ActorKind::Prop); none for others
