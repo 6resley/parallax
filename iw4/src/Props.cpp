@@ -4,6 +4,7 @@
 #include "Events.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Components/Actors.hpp"
+#include "Components/Loadouts.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
 
@@ -255,6 +256,9 @@ namespace IWXMVM::IW4::Props
             catalog->props.reserve(models.size());
             for (const auto& [name, model] : models)
                 catalog->props.push_back(name);  // (the map's order is the sorted one)
+            // (which of them are the map's own isn't known here: the browser's first list, "This map", has them all
+            // rather than none)
+            catalog->mapProps = catalog->props;
             // nothing of Black Ops' catalog of animations and characters is this game's
             catalog->listsOnlyLoaded = true;
             Components::Actors::SetCatalog(std::move(catalog));
@@ -1047,6 +1051,58 @@ namespace IWXMVM::IW4::Props
             constexpr const char* DEFAULT_GUNS[] = {"weapon_m4", "weapon_m4_carbine", "weapon_m16", "weapon_scar_h",
                                                    "weapon_ak47_tactical", "weapon_ak47_classic", "weapon_famas"};
 
+            // The guns' camos, as the game names its world models of them (weapon_m4_arctic); the first is none
+            struct Camo
+            {
+                const char* suffix;
+                const char* name;
+                std::uint32_t color;
+            };
+            constexpr Camo CAMOS[] = {{"", "None", 0x404040},
+                                      {"woodland", "Woodland", 0x4B5320},
+                                      {"desert", "Desert", 0xC2A878},
+                                      {"arctic", "Arctic", 0xE8EEF2},
+                                      {"digital", "Digital", 0x7A8072},
+                                      {"red_urban", "Urban", 0x8A8A8A},
+                                      {"red_tiger", "Red Tiger", 0xB02020},
+                                      {"blue_tiger", "Blue Tiger", 0x2040B0},
+                                      {"orange_fall", "Fall", 0xD07020}};
+
+            // The weapons an actor can be given: the guns' world models the game has loaded (weapon_m4 is "m4_mp"
+            // to core), without the camos' and the parts' own models. So an actor has a weapon as far as the editor
+            // goes (it gives none a Fire event otherwise), and the model in its hand is that weapon's.
+            std::shared_ptr<Types::LoadoutCatalog> MakeWeaponCatalog()
+            {
+                auto catalog = std::make_shared<Types::LoadoutCatalog>();
+                for (const auto& [name, model] : models)
+                {
+                    if (!name.starts_with("weapon_"))
+                        continue;
+                    const auto ends = [&](std::string_view suffix) { return name.ends_with(suffix); };
+                    if (ends("_clip") || ends("_stow") || ends("_bombsquad") || ends("_mp") || ends("_no_legs") ||
+                        std::ranges::any_of(CAMOS, [&](const Camo& camo) {
+                            return camo.suffix[0] && ends(std::string("_") + camo.suffix);
+                        }))
+                        continue;
+                    const auto base = name.substr(7);
+                    auto display = base;
+                    std::ranges::replace(display, '_', ' ');
+                    std::ranges::transform(display, display.begin(),
+                                           [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+                    Types::LoadoutCatalog::Weapon weapon{};
+                    weapon.name = base + "_mp";
+                    weapon.displayName = display;
+                    weapon.category = "Weapons";
+                    weapon.primary = true;
+                    weapon.fireTime = 100;
+                    catalog->weapons.push_back(std::move(weapon));
+                    catalog->variants.push_back({base + "_mp", base + "_mp", {}});
+                }
+                for (const auto& camo : CAMOS)
+                    catalog->camos.push_back({camo.name, camo.color});
+                return catalog;
+            }
+
             bool IsLoose(const Types::ActorProp& prop)
             {
                 return glm::length(prop.offset) > 0.001f || glm::length(prop.angles) > 0.001f;
@@ -1072,6 +1128,11 @@ namespace IWXMVM::IW4::Props
                         base.resize(base.size() - 3);
                     if (const auto named = models.find("weapon_" + base); named != models.end())
                         gun = named->first;
+                    // (its camo, where the game has the gun's model in it)
+                    if (!gun.empty() && actor.camo > 0 && actor.camo < static_cast<std::int32_t>(std::size(CAMOS)))
+                        if (const auto painted = models.find(gun + "_" + CAMOS[actor.camo].suffix);
+                            painted != models.end())
+                            gun = painted->first;
                 }
                 for (const auto candidate : DEFAULT_GUNS)
                     if (gun.empty() && models.contains(candidate))
@@ -1774,6 +1835,11 @@ namespace IWXMVM::IW4::Props
                                                                           &Characters::sounds, false);
             Characters::FindGunSound();
             Packs::AddToCatalog(catalog);
+            {
+                auto weapons = Characters::MakeWeaponCatalog();
+                LOG_INFO("IW4 actors: {} weapons for actors", weapons->weapons.size());
+                Components::Loadouts::SetCatalog(std::move(weapons));
+            }
             LOG_INFO("IW4 actors: {} bodies, {} heads, {} animations, {} effects and {} team packs for the Actors tab",
                      bodies.size(), heads.size(), catalog.animations.size(), catalog.effects.size(),
                      catalog.packs.size());
