@@ -2,6 +2,7 @@
 #include "Props.hpp"
 
 #include "Events.hpp"
+#include "Mod.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Components/Actors.hpp"
 #include "Components/CameraManager.hpp"
@@ -1714,6 +1715,21 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 actors: add-actor.txt: the free camera is at {:.0f} {:.0f} {:.0f} looking at {:.0f} {:.0f} "
                          "{:.0f}",
                          from.x, from.y, from.z, to.x, to.y, to.z);
+                return;
+            }
+            // ("fog <r> <g> <b> <start> <half distance> <opacity>" sets the fog; "fog off" is the map's again)
+            if (body.starts_with("fog "))
+            {
+                Types::Fog fog;
+                std::istringstream words(body.substr(4));
+                if (body == "fog off")
+                    Mod::GetGameInterface()->SetFog(std::nullopt);
+                else
+                {
+                    words >> fog.color.x >> fog.color.y >> fog.color.z >> fog.start >> fog.halfDistance >> fog.maxOpacity;
+                    Mod::GetGameInterface()->SetFog(fog);
+                }
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
             if (body.starts_with("seek "))

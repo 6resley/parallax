@@ -294,6 +294,14 @@ namespace IWXMVM
         virtual Types::Filmtweaks GetFilmtweaks() = 0;
         virtual Types::HudInfo GetHudInfo() = 0;
         virtual void SetSun(Types::Sun) = 0;
+        // Features_Fog: the fog the map has now, and a fog drawn in its place (nothing: the map's own again)
+        virtual std::optional<Types::Fog> GetMapFog()
+        {
+            return std::nullopt;
+        }
+        virtual void SetFog(std::optional<Types::Fog>)
+        {
+        }
         virtual void SetDof(Types::DoF) = 0;
         virtual void SetFilmtweaks(Types::Filmtweaks) = 0;
         virtual void SetHudInfo(Types::HudInfo) = 0;

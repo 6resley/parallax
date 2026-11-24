@@ -95,6 +95,133 @@ namespace IWXMVM::IW4::Hooks
         }
     }  // namespace DetailOrigin
 
+    // The map's fog, and the editor's in its place (the Look tab's Fog). The renderer keeps three fogs (its GfxFog, 0x38
+    // bytes each): the one drawn now, the one a change fades from and the one it fades to, with whether there is fog
+    // at all after them. Each frame it copies the last into the first once the fade's time is up (R_SetFrameFog,
+    // 0x50BF90), then gives the first to the frame. The editor's fog is written over the one faded to, with no fade
+    // time, before that; the map's is kept and written back.
+    namespace Fog
+    {
+        struct GfxFog
+        {
+            std::int32_t startTime;
+            std::int32_t finishTime;
+            std::uint8_t color[4];  // blue, green, red, alpha
+            float start;
+            float density;  // ln 2 over the distance that fogs by half
+            float maxOpacity;
+            bool sunFogEnabled;
+            std::uint8_t unused[3];
+            std::uint8_t sunColor[4];
+            float sunDir[3];
+            float sunBeginFadeAngle;
+            float sunEndFadeAngle;
+            float sunFogScale;
+        };
+        static_assert(sizeof(GfxFog) == 0x38 && offsetof(GfxFog, start) == 0xC && offsetof(GfxFog, sunColor) == 0x1C);
+
+        constexpr std::uintptr_t FOG_TARGET = 0x66E5F34;   // GfxFog: the fog the renderer fades to
+        constexpr std::uintptr_t FOG_ENABLED = 0x66E5F6C;  // int: whether the frame has fog
+        constexpr float LN2 = 0.69314718f;
+
+        std::mutex mutex;
+        std::optional<Types::Fog> wanted;
+        struct Saved
+        {
+            GfxFog fog;
+            std::int32_t enabled;
+        };
+        std::optional<Saved> map;       // the map's, while ours is written over it
+        std::optional<GfxFog> written;  // what was written last, to tell the game's own changes from ours
+
+        GfxFog* Target()
+        {
+            return reinterpret_cast<GfxFog*>(FOG_TARGET);
+        }
+
+        std::optional<Types::Fog> GetMap()
+        {
+            std::lock_guard lock(mutex);
+            const auto fog = map ? map->fog : *Target();
+            const auto enabled = map ? map->enabled : *reinterpret_cast<std::int32_t*>(FOG_ENABLED);
+            Types::Fog result;
+            if (!enabled || fog.density <= 0.0f)
+            {
+                result.maxOpacity = 0.0f;
+                return result;
+            }
+            result.color = glm::vec3(fog.color[2], fog.color[1], fog.color[0]) / 255.0f;
+            result.start = fog.start;
+            result.halfDistance = LN2 / fog.density;
+            result.maxOpacity = fog.maxOpacity;
+            return result;
+        }
+
+        void Set(std::optional<Types::Fog> fog)
+        {
+            std::lock_guard lock(mutex);
+            wanted = fog;
+        }
+
+        // on the game's main thread, before the frame is given to the renderer
+        void Apply(bool demoActive)
+        {
+            std::lock_guard lock(mutex);
+            const auto target = Target();
+            const auto enabled = reinterpret_cast<std::int32_t*>(FOG_ENABLED);
+            if (!wanted || !demoActive)
+            {
+                if (map)
+                {
+                    // (written back only if it is still ours there: a map loading since has its own)
+                    if (demoActive && written && std::memcmp(target, &*written, sizeof(GfxFog)) == 0)
+                    {
+                        *target = map->fog;
+                        *enabled = map->enabled;
+                        LOG_INFO("IW4 fog: the map's fog is back");
+                    }
+                    map.reset();
+                    written.reset();
+                }
+                return;
+            }
+            // the map's own, as it is before ours or as the game has set it since
+            if (!map || !written || std::memcmp(target, &*written, sizeof(GfxFog)) != 0)
+            {
+                map = Saved{*target, *enabled};
+                LOG_INFO("IW4 fog: the map's fog is {} (start {:.0f}, half at {:.0f}, at most {:.2f}, colour {} {} {})",
+                         map->enabled ? "on" : "off", map->fog.start,
+                         map->fog.density > 0.0f ? LN2 / map->fog.density : 0.0f, map->fog.maxOpacity,
+                         map->fog.color[2], map->fog.color[1], map->fog.color[0]);
+            }
+            GfxFog fog{};
+            const auto byte = [](float value) {
+                return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+            };
+            fog.color[0] = byte(wanted->color.z);
+            fog.color[1] = byte(wanted->color.y);
+            fog.color[2] = byte(wanted->color.x);
+            fog.color[3] = 255;
+            fog.start = std::max(wanted->start, 0.0f);
+            fog.density = LN2 / std::max(wanted->halfDistance, 1.0f);
+            fog.maxOpacity = std::clamp(wanted->maxOpacity, 0.0f, 1.0f);
+            fog.sunFogScale = 1.0f;
+            *target = fog;
+            *enabled = fog.maxOpacity > 0.0f ? 1 : 0;
+            written = fog;
+        }
+    }  // namespace Fog
+
+    std::optional<Types::Fog> GetMapFog()
+    {
+        return Fog::GetMap();
+    }
+
+    void SetFog(std::optional<Types::Fog> fog)
+    {
+        Fog::Set(fog);
+    }
+
     std::atomic<std::uint32_t> mainThreadFrames = 0;
 
     std::uint32_t GetMainThreadFrames()
@@ -444,6 +571,7 @@ namespace IWXMVM::IW4::Hooks
     // written here, and the game's own view is read here for the cameras that follow the game.
     void __cdecl AfterCalcViewValues()
     {
+        Fog::Apply(Demo::IsActive());
         if (!Demo::IsActive())
         {
             viewOverridden = false;
@@ -692,6 +820,7 @@ namespace IWXMVM::IW4::Hooks
         editorHasMouse = false;
         unloading = true;
         Props::RequestUnload();
+        Fog::Set(std::nullopt);  // (the map's fog is written back by the next frame)
         for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted || !Props::IsReleased()); ++i)
             Sleep(10);
         if (RawMouse::isTaken)

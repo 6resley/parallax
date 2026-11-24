@@ -549,7 +549,7 @@ namespace IWXMVM::IW4
         Types::Features GetSupportedFeatures() final
         {
             // (the Actors tab, for its props alone so far: see Props.hpp)
-            return Types::Features_Actors;
+            return static_cast<Types::Features>(Types::Features_Actors | Types::Features_Fog);
         }
 
         // the first person view's (the editor's cameras set theirs on the view itself)
@@ -660,6 +660,16 @@ namespace IWXMVM::IW4
         void SetSun(Types::Sun sun) final
         {
             Hooks::SetSun(sun);
+        }
+
+        std::optional<Types::Fog> GetMapFog() final
+        {
+            return Hooks::GetMapFog();
+        }
+
+        void SetFog(std::optional<Types::Fog> fog) final
+        {
+            Hooks::SetFog(fog);
         }
 
         void SetDof(Types::DoF dof) final

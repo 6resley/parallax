@@ -228,6 +228,7 @@ namespace IWXMVM::UI
             RenderDOF();
             RenderBlur();
             RenderSky();
+            RenderFog();
 
             TrackEdit(frameStart, presetBefore);
             EndEditWhenIdle();
@@ -1860,6 +1861,69 @@ namespace IWXMVM::UI
         ImGui::EndDisabled();
         Sky::SetSettings(settings);
         EndSection(Section::Sky);
+    }
+
+    // The map's fog, set in its place (Features_Fog): off for the map's own. Kept for the session, not in a project.
+    void VisualsMenu::RenderFog()
+    {
+        const auto game = Mod::GetGameInterface();
+        if (!(game->GetSupportedFeatures() & Types::Features_Fog))
+            return;
+        using Components::VisualsLogic::Section;
+        static bool enabled = false;
+        static Types::Fog fog;
+        bool reset = false;
+        const bool open = DrawSection(Section::Fog, ICON_FA_CLOUD "  Fog", "Back to the map's fog", &reset);
+        if (reset && enabled)
+        {
+            enabled = false;
+            game->SetFog(std::nullopt);
+        }
+        if (!open)
+            return;
+
+        const auto label = [](const char* text) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", text);
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x * 0.35f);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        bool changed = false;
+        if (ImGui::Checkbox("Set the Fog##fog", &enabled))
+        {
+            // (starts from what the map has)
+            if (enabled)
+                if (const auto map = game->GetMapFog())
+                    fog = *map;
+            changed = true;
+        }
+        ImGui::SetItemTooltip("Draws this fog in place of the map's. Off: the map's own fog");
+        ImGui::BeginDisabled(!enabled);
+        label("Color");
+        changed = ImGui::ColorEdit3("##fogColor", glm::value_ptr(fog.color), ImGuiColorEditFlags_Float) || changed;
+        label("Start");
+        changed = ImGui::SliderFloat("##fogStart", &fog.start, 0.0f, 10000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp) ||
+                  changed;
+        ImGui::SetItemTooltip("Nothing nearer than this is fogged (game units)");
+        label("Distance");
+        changed = ImGui::SliderFloat("##fogHalf", &fog.halfDistance, 50.0f, 50000.0f, "%.0f",
+                                     ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic) ||
+                  changed;
+        ImGui::SetItemTooltip("How far past the start things are half fogged: small is thick fog, large is clear air");
+        label("Thickest");
+        changed =
+            ImGui::SliderFloat("##fogOpacity", &fog.maxOpacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp) ||
+            changed;
+        ImGui::SetItemTooltip("How much the farthest things are fogged: 0 is no fog at all");
+        if (ImGui::Button("No Fog##fog"))
+        {
+            fog.maxOpacity = 0.0f;
+            changed = true;
+        }
+        ImGui::EndDisabled();
+        if (changed)
+            game->SetFog(enabled ? std::optional(fog) : std::nullopt);
+        EndSection(Section::Fog);
     }
 
     void VisualsMenu::RenderSun()

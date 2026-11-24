@@ -76,6 +76,7 @@ namespace IWXMVM::UI
         void RenderBlur();
         bool RenderLens();
         void RenderSky();
+        void RenderFog();
         // the Lens's focus pin over the game view, and picking it there (OnRenderGameView)
         void DrawFocusPin();
         int lensRowsShownAt = -100;  // the frame the Lens rows were drawn last

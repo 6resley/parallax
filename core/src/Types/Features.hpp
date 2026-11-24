@@ -74,5 +74,8 @@ namespace IWXMVM::Types
         // An actor's Style (whose walks and turns it goes with), Stance and Face paint: the AI's movement sets and
         // the players' face paints BO1 has
         Features_ActorStyles = 1 << 19,
+        // The Look tab's Fog: the map's fog read and set in its place (GameInterface::GetMapFog and SetFog; IW4's
+        // renderer fog)
+        Features_Fog = 1 << 20,
     };
 }  // namespace IWXMVM::Types

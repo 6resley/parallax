@@ -22,6 +22,9 @@ namespace IWXMVM::IW4::Hooks
     // The sun the frame's models are lit by: the map's, or the editor's once it sets another
     Types::Sun GetSun();
     void SetSun(const Types::Sun& sun);
+    // the Look tab's Fog: the map's fog, and one drawn in its place (nothing: the map's again)
+    std::optional<Types::Fog> GetMapFog();
+    void SetFog(std::optional<Types::Fog> fog);
 
     // Once a frame of the editor's (core's OnFrame)
     void OnEditorFrame();

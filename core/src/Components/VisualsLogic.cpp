@@ -261,6 +261,8 @@ namespace IWXMVM::Components::VisualsLogic
                 return "sky";
             case Section::Blur:
                 return "blur";
+            case Section::Fog:
+                return "fog";
         }
         return "";
     }
