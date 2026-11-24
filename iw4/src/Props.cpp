@@ -9,6 +9,9 @@
 #include "Components/Loadouts.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
+#include "Components/CaptureManager.hpp"
+#include "Components/Rendering.hpp"
+#include "Utilities/HookManager.hpp"
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
@@ -228,6 +231,132 @@ namespace IWXMVM::IW4::Props
             previewPlace.reset();
             released = true;
         }
+
+        // ---- passes: what a recording's pass draws ------------------------------------------------------------------
+        // Core's Green screen and World only passes (Components::Rendering's flags). The map is taken out of a frame by
+        // emptying the lists the renderer draws it from (the world's GfxWorldDpvsStatic: how many static models it has
+        // and where its lit, see-through and glowing surfaces begin and end), written back for the frames that have
+        // it. Models are taken out as the game or the editor adds them to the frame's scene (R_AddDObjToScene).
+        namespace Passes
+        {
+            constexpr std::size_t WORLD_SURFACE_COUNT = 0x10;
+            constexpr std::size_t WORLD_DPVS = 0x1C8;  // GfxWorldDpvsStatic in GfxWorld
+            // (in the dpvs: smodelCount, then litOpaque, litTrans and emissive begin and end; the shadow casters stay)
+            // set to the value before each (0 for the first): the ends of the ranges
+            constexpr std::size_t EMPTIED[] = {0x0, 0x10, 0x18, 0x28};
+            // set to 0: after the static ones (0x6C on), the things of the map that can be knocked about (cones, cases:
+            // GfxWorldDpvsDynamic's word and client counts, the models' and the brushes')
+            constexpr std::size_t ZEROED[] = {0x6C, 0x70, 0x74, 0x78};
+
+            struct Saved
+            {
+                std::uint32_t surfaceCount;
+                std::uint32_t values[std::size(EMPTIED)];
+                std::uint32_t zeroed[std::size(ZEROED)];
+            };
+            std::optional<Saved> hidden;
+
+            std::uint8_t* World()
+            {
+                return *reinterpret_cast<std::uint8_t**>(Addresses::GfxWorldPtr);
+            }
+
+            std::uint32_t& Field(std::uint8_t* world, std::size_t offset)
+            {
+                return *reinterpret_cast<std::uint32_t*>(world + WORLD_DPVS + offset);
+            }
+
+            bool WantsWorldHidden()
+            {
+                const auto flags = Components::Rendering::GetRenderingFlags();
+                return flags != Types::RenderingFlags_DrawEverything && !(flags & Types::RenderingFlags_DrawWorld) &&
+                       !(Components::Rendering::GetGreenScreenKeeps() & Components::Rendering::GreenScreen_World);
+            }
+
+            void ShowWorld()
+            {
+                if (!hidden)
+                    return;
+                const auto world = World();
+                // (only into the world it was taken from: another map loaded since has its own)
+                if (world && *reinterpret_cast<std::uint32_t*>(world + WORLD_SURFACE_COUNT) == hidden->surfaceCount)
+                {
+                    for (std::size_t i = 0; i < std::size(EMPTIED); ++i)
+                        Field(world, EMPTIED[i]) = hidden->values[i];
+                    for (std::size_t i = 0; i < std::size(ZEROED); ++i)
+                        Field(world, ZEROED[i]) = hidden->zeroed[i];
+                    LOG_INFO("IW4 passes: the map is drawn again");
+                }
+                hidden.reset();
+            }
+
+            void Update()
+            {
+                const auto world = World();
+                if (!world || !WantsWorldHidden())
+                    return ShowWorld();
+                const auto surfaceCount = *reinterpret_cast<std::uint32_t*>(world + WORLD_SURFACE_COUNT);
+                if (hidden && hidden->surfaceCount == surfaceCount)
+                    return;
+                Saved saved{surfaceCount, {}, {}};
+                for (std::size_t i = 0; i < std::size(ZEROED); ++i)
+                {
+                    saved.zeroed[i] = Field(world, ZEROED[i]);
+                    Field(world, ZEROED[i]) = 0;
+                }
+                for (std::size_t i = 0; i < std::size(EMPTIED); ++i)
+                    saved.values[i] = Field(world, EMPTIED[i]);
+                Field(world, EMPTIED[0]) = 0;
+                for (std::size_t i = 1; i < std::size(EMPTIED); ++i)
+                    Field(world, EMPTIED[i]) = Field(world, EMPTIED[i] - 4);
+                hidden = saved;
+                LOG_INFO("IW4 passes: the map isn't drawn ({} static models and {} surfaces left out)", saved.values[0],
+                         surfaceCount);
+            }
+
+            // whether a model of the frame's scene is left out of this pass
+            bool Hides(std::uint32_t entnum)
+            {
+                const auto flags = Components::Rendering::GetRenderingFlags();
+                if (flags == Types::RenderingFlags_DrawEverything)
+                    return false;
+                enum class Kind { Player, Actor, Prop, Other };
+                auto kind = entnum < 18 ? Kind::Player : Kind::Other;
+                if (CharactersUseHandle(static_cast<std::int32_t>(entnum)))
+                    kind = Kind::Actor;
+                for (const auto& [id, prop] : drawn)
+                    if (prop.handle == static_cast<std::int32_t>(entnum))
+                        kind = (id & 0x80000000u) && id < 0xFFFFFFF0u ? Kind::Actor : Kind::Prop;  // (a character's own)
+                if (flags == Types::RenderingFlags_DrawPlayers)
+                {
+                    const auto keeps = Components::Rendering::GetGreenScreenKeeps();
+                    switch (kind)
+                    {
+                        case Kind::Player:
+                            return !(keeps & Components::Rendering::GreenScreen_Players);
+                        case Kind::Actor:
+                            return !(keeps & Components::Rendering::GreenScreen_Actors);
+                        case Kind::Prop:
+                            return !(keeps & Components::Rendering::GreenScreen_Props);
+                        default:
+                            return !(keeps & Components::Rendering::GreenScreen_World);
+                    }
+                }
+                // (the world alone: the map's own models stay, players, actors and props go)
+                if (!(flags & Types::RenderingFlags_DrawPlayers))
+                    return kind != Kind::Other;
+                return false;
+            }
+
+            R_AddDObjToScene_t trampoline = nullptr;
+
+            void __cdecl R_AddDObjToScene_Hook(DObj* obj, cpose_t* pose, std::uint32_t entnum, std::uint32_t renderFxFlags,
+                                               float* lightingOrigin, float materialTime)
+            {
+                if (!Hides(entnum))
+                    trampoline(obj, pose, entnum, renderFxFlags, lightingOrigin, materialTime);
+            }
+        }  // namespace Passes
 
         // ---- catalog ------------------------------------------------------------------------------------------------
 
@@ -1732,6 +1861,15 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
+            // ("pass world", "pass green" and "pass all" are a recording's World only and Green screen passes, and none)
+            if (body.starts_with("pass "))
+            {
+                Components::Rendering::SetVisibleElements(body == "pass world"   ? Components::VisibleElements::OnlyWorld
+                                                          : body == "pass green" ? Components::VisibleElements::OnlyPlayers
+                                                                                 : Components::VisibleElements::Everything);
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
             if (body.starts_with("seek "))
             {
                 Components::Playback::SeekTimeline(std::atoll(body.c_str() + 5));
@@ -2031,12 +2169,22 @@ namespace IWXMVM::IW4::Props
     {
         // (raised on the game's main thread, from its "demo" command)
         Events::RegisterListener(EventType::PreDemoLoad, [] { ForgetMap(); });
+
+        // (checked before the hook below changes the function's first bytes)
+        if (CheckSupported())
+        {
+            HookManager::CreateHook(Addresses::R_AddDObjToScene,
+                                    reinterpret_cast<std::uintptr_t>(Passes::R_AddDObjToScene_Hook),
+                                    reinterpret_cast<std::uintptr_t*>(&Passes::trampoline));
+            LOG_INFO("IW4 hooks: passes (R_AddDObjToScene at {:X})", Addresses::R_AddDObjToScene);
+        }
     }
 
     void OnView()
     {
         if (unloading || !CheckSupported())
             return;
+        Passes::Update();
 
         if (hasCatalog && Packs::Update())
         {
@@ -2075,6 +2223,7 @@ namespace IWXMVM::IW4::Props
         {
             ActorTest::End(unloading ? "the editor unloads" : "no demo plays");
             Characters::ReleaseAll();
+            Passes::ShowWorld();
         }
         if (unloading)
         {
@@ -2103,6 +2252,6 @@ namespace IWXMVM::IW4::Props
 
     bool IsReleased()
     {
-        return released && !ActorTest::active && Characters::built.empty();
+        return released && !ActorTest::active && Characters::built.empty() && !Passes::hidden;
     }
 }  // namespace IWXMVM::IW4::Props

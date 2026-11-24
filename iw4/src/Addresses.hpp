@@ -153,6 +153,9 @@ namespace IWXMVM::IW4::Addresses
     // const float (*axis)[3]), cdecl: plays an effect at a point of the world (found beside FX_PlayBoltedEffect
     // 0x4C6820, which CG_PlayBoltedEffect calls with the time below)
     constexpr std::uintptr_t FX_PlayOrientedEffect = 0x4C3340;
+    // GfxWorld*: the map the renderer draws (Game::SortWorldSurfaces takes it from here); its GfxWorldDpvsStatic is at
+    // 0x1C8 in it (read from the running game: the static model and surface counts and ranges)
+    constexpr std::uintptr_t GfxWorldPtr = 0x66DEE94;
     // int: the client game's time, as CG_PlayBoltedEffect gives it to the effects
     constexpr std::uintptr_t CgTime = 0x85B6D0;
 
