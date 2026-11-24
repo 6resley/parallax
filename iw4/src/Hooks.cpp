@@ -71,38 +71,29 @@ namespace IWXMVM::IW4::Hooks
     }  // namespace SeekSpeed
 
     // The game draws a model in less detail the further it is from where it takes the view to be, and that isn't the
-    // editor's camera: with the camera away from the player, what was close to it was drawn as from far away (the
-    // owner's placed character looked low poly, 2026-11-24; the renderer's point was thousands of units from the
-    // camera). While a demo plays every model is drawn in its full detail (r_forceLod high, as movie configs set it),
-    // and the game's own setting comes back when none plays or the mod unloads. Main thread only.
-    namespace FullDetail
+    // editor's camera: the game sets that point (R_SetLodOrigin, 0x50F3C0, called from CG_DrawActiveFrame at 0x486B18)
+    // before it builds the frame's view, from the player's own. With the camera away from the player, what was close
+    // to the camera was drawn as from far away: the owner's placed character was 5,447 units from the point and drawn
+    // in its lowest detail, its gun not at all (2026-11-24; r_forceLod high in the console changed nothing). So the
+    // point is put on the editor's camera as the view is built, before anything of the frame is added to the scene.
+    // Main thread only.
+    namespace DetailOrigin
     {
-        constexpr std::int32_t FORCE_LOD_HIGH = 0;
-        std::optional<std::int32_t> playersForceLod;
-        std::atomic<bool> forced = false;
+        constexpr std::uintptr_t LOD_ORIGIN = 0x66E5F7C;  // float[3], what the levels of detail are measured from
 
-        void Update(bool wanted)
+        void Set(glm::vec3 position)
         {
-            if (wanted == playersForceLod.has_value())
-                return;
-            const auto r_forceLod = Functions::FindDvar("r_forceLod");
-            if (!r_forceLod)
-                return;
-            if (wanted)
-            {
-                playersForceLod = r_forceLod->current.integer;
-                r_forceLod->current.integer = FORCE_LOD_HIGH;
-                LOG_INFO("IW4 detail: every model is drawn in full detail while the demo plays (r_forceLod was {})",
-                         *playersForceLod);
-            }
-            else
-            {
-                r_forceLod->current.integer = *playersForceLod;
-                playersForceLod.reset();
-            }
-            forced = playersForceLod.has_value();
+            const auto origin = reinterpret_cast<float*>(LOD_ORIGIN);
+            static bool told = false;
+            if (!std::exchange(told, true))
+                LOG_INFO("IW4 detail: models' detail is measured from the editor's camera (the game had {:.0f} {:.0f} "
+                         "{:.0f}, the camera is at {:.0f} {:.0f} {:.0f})",
+                         origin[0], origin[1], origin[2], position.x, position.y, position.z);
+            origin[0] = position.x;
+            origin[1] = position.y;
+            origin[2] = position.z;
         }
-    }  // namespace FullDetail
+    }  // namespace DetailOrigin
 
     std::atomic<std::uint32_t> mainThreadFrames = 0;
 
@@ -157,7 +148,6 @@ namespace IWXMVM::IW4::Hooks
         msec = Com_TimeScaleMsec_Trampoline(msec);
 
         SeekSpeed::Update(Demo::IsActive() && Components::Rewinding::IsRewinding() && !unloading);
-        FullDetail::Update(Demo::IsActive() && !unloading);
 
         // only a demo's time is the editor's: a match is left to the game
         if (!Demo::IsActive())
@@ -461,11 +451,15 @@ namespace IWXMVM::IW4::Hooks
             return;
         }
         SunLight::OnView();
+        auto& camera = Components::CameraManager::Get().GetActiveCamera();
+        // (where the camera was put for the last frame: a frame's movement is nothing to the levels of detail)
+        if (camera->IsModControlledCameraMode())
+            DetailOrigin::Set(camera->GetPosition());
+
         // (the frame's scene is empty here: the game adds its own entities after this)
         if (!Components::Rewinding::IsRewinding())
             Props::OnView();
 
-        auto& camera = Components::CameraManager::Get().GetActiveCamera();
         const auto refdef = Structures::GetRefdef();
         auto& view = refdef->view;
 
@@ -698,8 +692,7 @@ namespace IWXMVM::IW4::Hooks
         editorHasMouse = false;
         unloading = true;
         Props::RequestUnload();
-        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted || FullDetail::forced || !Props::IsReleased());
-             ++i)
+        for (int i = 0; i < 100 && (RawMouse::isTaken || seekSpeedLifted || !Props::IsReleased()); ++i)
             Sleep(10);
         if (RawMouse::isTaken)
             LOG_ERROR("IW4 mouse: the game's thread didn't take its raw mouse input back in time");
