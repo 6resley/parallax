@@ -26,14 +26,15 @@ namespace IWXMVM
         // (a first start's: the T6Iris look, black glass with white text)
         // (since appearance version 2 a first start's is Studio: solid dark panels, one blue accent, Segoe UI, no
         // glass or borders; a config of an older version is moved to it once, see Deserialize)
-        static constexpr int APPEARANCE_VERSION = 2;
-        std::string palette = "studio";
+        // (version 3: Slate, the docked look: flat panels, small corners, a smaller UI)
+        static constexpr int APPEARANCE_VERSION = 3;
+        std::string palette = "slate";
         std::uint32_t customBackground = 0x000000;
         std::uint32_t customText = 0xFFFFFF;
         std::uint32_t customAccent = 0x000000;
         // the editor's shape: corners' rounding (0 square to 1 round), spacing (0 compact, 1 as it was, 2 roomy), and
         // frames' borders
-        float uiRounding = 1.0f;
+        float uiRounding = 0.1f;
         int uiSpacing = 1;
         bool uiBorders = false;
         // glass: the editor's panels see-through and frosted over a wallpaper (an image file's path; empty for a soft
@@ -52,7 +53,7 @@ namespace IWXMVM
         std::optional<std::string> gameMod;
 
         // the UI's size: 1 sizes the font from the window's width, as it always was (see UI::LayoutMath)
-        float uiScale = 1.0f;
+        float uiScale = 0.75f;
         // what the layout's splitters were set to, in ems (see UI::LayoutMath)
         float layoutPanel = 26.0f;
         float layoutTimeline = 14.0f;

@@ -7,6 +7,7 @@
 #include "UI/UIManager.hpp"
 #include "Renderer.hpp"
 #include "UI/Components/TimelineGraph.hpp"
+#include "UI/Theme.hpp"
 
 namespace IWXMVM::UI::Layout
 {
@@ -97,6 +98,15 @@ namespace IWXMVM::UI::Layout
                     reset();
                     released = true;
                 }
+                // docked: the gap between the two panels, always there
+                if (IsDocked())
+                {
+                    const auto middle = vertical ? std::floor(rect.GetCenter().x) : std::floor(rect.GetCenter().y);
+                    const auto min = vertical ? ImVec2(middle, rect.Min.y) : ImVec2(rect.Min.x, middle);
+                    const auto max = vertical ? ImVec2(middle + DOCK_GAP, rect.Max.y)
+                                              : ImVec2(rect.Max.x, middle + DOCK_GAP);
+                    ImGui::GetWindowDrawList()->AddRectFilled(min, max, Theme::U32(Theme::Current().bg));
+                }
                 if (hovered || active)
                 {
                     ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
@@ -164,6 +174,9 @@ namespace IWXMVM::UI::Layout
         const auto gap = std::floor(fontSize * 0.45f);
         panel = ImRect(panelArea.Min.x + gap, panelArea.Min.y + gap, panelArea.Max.x - std::floor(gap * 0.5f),
                        std::max(panelArea.Max.y - gap, panelArea.Min.y + gap + 1.0f));
+        // docked: the panel fills its area but for the gap on the view's side
+        if (IsDocked())
+            panel = ImRect(panelArea.Min.x + DOCK_GAP, panelArea.Min.y, panelArea.Max.x, panelArea.Max.y);
         timeline = ImRect(0, view.Max.y, display.x, view.Max.y + layout.timelineHeight);
     }
 
@@ -187,8 +200,16 @@ namespace IWXMVM::UI::Layout
         return rail;
     }
 
+    bool IsDocked()
+    {
+        return Palettes::IsDocked(Theme::Current()) && !Theme::IsGlass();
+    }
+
     float GetRailWidth()
     {
+        // (docked: no rail, the tabs are the workspaces of the menu bar)
+        if (IsDocked())
+            return 0.0f;
         return std::floor(ImGui::GetFontSize() * 3.0f);
     }
 

@@ -516,6 +516,49 @@ namespace IWXMVM::UI
         ImGui::PopStyleVar(2);
     }
 
+    void DrawWorkspaces()
+    {
+        const auto& palette = Theme::Current();
+        const auto fontSize = ImGui::GetFontSize();
+        const auto pad = std::floor(fontSize * 0.9f);
+        // centred in the bar, when there is room right of the menus
+        float total = 0.0f;
+        for (const auto& button : TABS)
+            total += ImGui::CalcTextSize(button.label).x + pad * 2;
+        const auto start = std::max(std::floor((ImGui::GetIO().DisplaySize.x - total) * 0.5f),
+                                    ImGui::GetCursorPosX() + fontSize * 2.0f);
+        ImGui::SetCursorPosX(start);
+        const auto lineY = ImGui::GetCursorPosY();
+        ImGui::BeginDisabled(Components::CaptureManager::Get().IsCapturing());
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        auto* draw = ImGui::GetWindowDrawList();
+        for (const auto& button : TABS)
+        {
+            const bool selected = UIManager::Get().GetSelectedTab() == button.tab;
+            const ImVec2 size(ImGui::CalcTextSize(button.label).x + pad * 2, ImGui::GetWindowHeight());
+            const auto min = ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetWindowPos().y);
+            ImGui::SetCursorScreenPos(min);
+            if (ImGui::InvisibleButton(std::format("##tab.{}", button.name).c_str(), size))
+                UIManager::Get().SelectTab(button.tab);
+            ImGuiEx::Keyframeable::Record(std::format("tab.{}", button.name));
+            const bool hovered = ImGui::IsItemHovered();
+            const ImVec2 max(min.x + size.x, min.y + size.y);
+            if (hovered && !selected)
+                draw->AddRectFilled(min, max, Theme::U32(palette.text, 0.06f));
+            const auto textSize = ImGui::CalcTextSize(button.label);
+            draw->AddText(ImVec2(std::floor(min.x + pad), std::floor(min.y + (size.y - textSize.y) * 0.5f)),
+                          Theme::U32(selected ? palette.accent : hovered ? palette.text : palette.muted),
+                          button.label);
+            if (selected)
+                draw->AddRectFilled(ImVec2(min.x + pad, max.y - 2.0f), ImVec2(max.x - pad, max.y),
+                                    Theme::U32(palette.accent));
+            ImGui::SameLine();
+        }
+        ImGui::SetCursorPosY(lineY);
+        ImGui::PopStyleVar();
+        ImGui::EndDisabled();
+    }
+
     // what the tab shows, as a path ("Reznov > Clip > ai_walk_f")
     void PrimaryTabs::DrawPath()
     {
@@ -587,11 +630,38 @@ namespace IWXMVM::UI
             {
                 if (UIManager::Get().GetSelectedTab() != button.tab)
                     continue;
+                if (Layout::IsDocked())
+                {
+                    // docked: a header strip across the panel, darker than it, the panel's name on it as a tab with
+                    // a line of the accent over it
+                    const auto& palette = Theme::Current();
+                    const auto fontSize = ImGui::GetFontSize();
+                    const auto height = std::floor(fontSize * 1.7f);
+                    const auto textSize = ImGui::CalcTextSize(button.label);
+                    const auto tabWidth = textSize.x + fontSize * 1.6f;
+                    auto* draw = ImGui::GetWindowDrawList();
+                    draw->PushClipRect(panel.Min, panel.Max, false);
+                    draw->AddRectFilled(panel.Min, ImVec2(panel.Max.x, panel.Min.y + height),
+                                        Theme::U32(Palettes::Mix(palette.bg, palette.surface, 0.55f)));
+                    draw->AddRectFilled(panel.Min, ImVec2(panel.Min.x + tabWidth, panel.Min.y + height),
+                                        Theme::U32(palette.surface));
+                    draw->AddRectFilled(panel.Min, ImVec2(panel.Min.x + tabWidth, panel.Min.y + 2.0f),
+                                        Theme::U32(palette.accent));
+                    draw->AddText(ImVec2(std::floor(panel.Min.x + fontSize * 0.8f),
+                                         std::floor(panel.Min.y + (height - textSize.y) * 0.5f + 1.0f)),
+                                  Theme::U32(palette.text), button.label);
+                    draw->PopClipRect();
+                    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetCursorScreenPos().x,
+                                                     panel.Min.y + height + std::floor(fontSize * 0.4f)));
+                    ImGui::Dummy(ImVec2(0, 0));
+                    continue;
+                }
                 ImGui::PushFont(UIManager::Get().GetBoldFont());
                 ImGui::TextUnformatted(button.label);
                 ImGui::PopFont();
             }
-            ImGui::Dummy(ImVec2(0, std::floor(ImGui::GetFontSize() * 0.1f)));
+            if (!Layout::IsDocked())
+                ImGui::Dummy(ImVec2(0, std::floor(ImGui::GetFontSize() * 0.1f)));
 
             DrawPages();
             ImGui::EndDisabled();

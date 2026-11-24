@@ -38,6 +38,10 @@ namespace IWXMVM::UI
         std::string shownPath;
     };
 
+    // The tabs as workspaces in the menu bar (the docked look, which has no rail): their names in a row, the shown
+    // one lit with a line of the accent under it. Called inside the main menu bar.
+    void DrawWorkspaces();
+
     // What a tab shows outside a demo: that it needs one, and a button to the demos
     void DrawInaccessibleTabWarning();
 }  // namespace IWXMVM::UI

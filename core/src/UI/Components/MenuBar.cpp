@@ -257,6 +257,10 @@ namespace IWXMVM::UI
             DrawViewMenu();
             DrawHelpMenu();
 
+            // docked: the tabs as workspaces, in the middle of the bar
+            if (Layout::IsDocked())
+                DrawWorkspaces();
+
             // the demo and how long it is, then the version, on the right
             const auto version = std::format("{} {}", ModName(Mod::GetGameInterface()->GetGame()), IWXMVM_VERSION);
             std::string demo;

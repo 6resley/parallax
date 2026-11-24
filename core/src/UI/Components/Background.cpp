@@ -160,7 +160,14 @@ namespace IWXMVM::UI
         const auto area = Layout::GetPanelArea();
         const auto rail = Layout::GetRail();
         const auto card = Layout::GetPanel();
-        if (area.GetWidth() > 0 && area.GetHeight() > 0)
+        if (Layout::IsDocked())
+        {
+            // docked: the gaps' colour everywhere, the panel a flat rectangle on it
+            draw->AddRectFilled(ImVec2(0, 0), display, Theme::U32(palette.bg));
+            if (card.GetWidth() > 0 && card.GetHeight() > 0)
+                draw->AddRectFilled(card.Min, card.Max, Theme::U32(palette.surface));
+        }
+        else if (area.GetWidth() > 0 && area.GetHeight() > 0)
         {
             const auto rounding = ImGui::GetStyle().WindowRounding;
             if (!glass)

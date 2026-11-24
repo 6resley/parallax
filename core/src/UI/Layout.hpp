@@ -19,6 +19,10 @@ namespace IWXMVM::UI::Layout
     ImRect GetPanelArea();
     ImRect GetRail();
     float GetRailWidth();
+    // Docked (the Slate palette, not glass): flat panels edge to edge with a dark gap between them, no rail (the
+    // tabs are the workspaces of the menu bar) and a header strip on the panel
+    bool IsDocked();
+    inline constexpr float DOCK_GAP = 2.0f;
     ImRect GetTimeline();
 
     // After the layout's windows: the splitters on the edges between them (a drag sizes the panel or the timeline, a

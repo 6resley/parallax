@@ -53,7 +53,8 @@ namespace IWXMVM::UI::Theme
         // a step up from raised for a hover, the accent mixed in for what is selected or held
         const auto hover = Mix(p.raised, p.text, 0.08f);
         // (Studio: a selection plainly the accent's, as section titles no longer share its colour)
-        const auto selected = Mix(p.raised, p.accent, p.id == "studio" ? 0.5f : 0.22f);
+        const bool docked = Palettes::IsDocked(p);
+        const auto selected = Mix(p.raised, p.accent, p.id == "studio" ? 0.5f : docked ? 0.38f : 0.22f);
         const auto held = Mix(p.raised, p.accent, 0.40f);
 
         auto& c = ImGui::GetStyle().Colors;
@@ -115,6 +116,22 @@ namespace IWXMVM::UI::Theme
         c[ImGuiCol_NavWindowingHighlight] = Vec4(p.text, 0.7f);
         c[ImGuiCol_NavWindowingDimBg] = Vec4({0x000000}, 0.4f);
         c[ImGuiCol_ModalWindowDimBg] = Vec4({0x000000}, 0.5f);
+        // docked: every window a panel (bg is only the gaps between them), fields sunk into it, darker than the panel
+        if (docked && !glass)
+        {
+            const auto well = Mix(p.bg, p.surface, 0.35f);
+            c[ImGuiCol_WindowBg] = Vec4(p.surface);
+            c[ImGuiCol_MenuBarBg] = Vec4(p.surface);
+            c[ImGuiCol_PopupBg] = Vec4(Mix(p.surface, p.raised, 0.25f), 0.99f);
+            c[ImGuiCol_FrameBg] = Vec4(well);
+            c[ImGuiCol_FrameBgHovered] = Vec4(Mix(well, p.text, 0.06f));
+            c[ImGuiCol_FrameBgActive] = Vec4(Mix(well, p.accent, 0.25f));
+            c[ImGuiCol_TitleBg] = Vec4(Mix(p.bg, p.surface, 0.6f));
+            c[ImGuiCol_TitleBgActive] = Vec4(Mix(p.bg, p.surface, 0.6f));
+            c[ImGuiCol_Border] = Vec4(p.bg);
+            c[ImGuiCol_Separator] = Vec4(Mix(p.surface, p.bg, 0.6f));
+            c[ImGuiCol_TableHeaderBg] = Vec4(Mix(p.bg, p.surface, 0.6f));
+        }
         // glass: fields, buttons and headers frosted panes of white over the gradient, what's selected the glow's
         if (glass)
         {

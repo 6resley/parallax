@@ -42,7 +42,9 @@ namespace IWXMVM
         }
         if (j.contains(NODE_GAME_MOD) && j[NODE_GAME_MOD].is_string())
             gameMod = j[NODE_GAME_MOD].get<std::string>();
-        Configuration::ReadValueInto<float>(j, NODE_UI_SCALE, uiScale);
+        // (the docked look is a denser one: an older config's scale is left unread once too)
+        if (currentAppearance)
+            Configuration::ReadValueInto<float>(j, NODE_UI_SCALE, uiScale);
         if (j.contains(NODE_VIEW_LINES))
         {
             Configuration::ReadValueInto<float>(j[NODE_VIEW_LINES], "width", viewLineWidth);
