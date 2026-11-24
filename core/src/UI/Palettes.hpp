@@ -74,7 +74,7 @@ namespace IWXMVM::UI::Palettes
 
     // as the mockups have them (the first five; then colors of their own, and one light); warn, which the launcher
     // doesn't draw, a muted amber
-    inline constexpr std::array<Palette, 13> ALL = {{
+    inline constexpr std::array<Palette, 14> ALL = {{
         {"graphite", "Graphite", {0x1E1E1E}, {0x252525}, {0x303030}, {0x3A3A3A}, {0xD6D6D6}, {0x8F8F8F}, {0x2F80D1},
          {0xFFFFFF}, {0x5AAE7A}, {0xD4AA55}, {0xD9534F}},
         {"workshop", "Workshop", {0x2B2B2B}, {0x333333}, {0x3F3F3F}, {0x222222}, {0xE2E2E2}, {0x9C9C9C}, {0xE08A33},
@@ -101,6 +101,10 @@ namespace IWXMVM::UI::Palettes
          {0x1A0412}, {0x5FE0A0}, {0xF0C850}, {0xFF5A5A}},
         {"daylight", "Daylight", {0xE9EAEC}, {0xF5F5F6}, {0xDADCDF}, {0xC4C7CC}, {0x1E2024}, {0x6E737B}, {0x2F80D1},
          {0xFFFFFF}, {0x2E8B57}, {0xB8860B}, {0xC0392B}},
+        // after the dark appearance of desktop design guidelines: neutral greys in even steps, near-white labels, one
+        // blue accent for what is selected or primary, and the system's green, orange and red for states
+        {"studio", "Studio", {0x1C1C1E}, {0x2C2C2E}, {0x3A3A3C}, {0x48484A}, {0xF2F2F7}, {0x98989F}, {0x0A84FF},
+         {0xFFFFFF}, {0x30D158}, {0xFF9F0A}, {0xFF453A}},
     }};
 
     // the user's own palette (preferences.palette "custom"): from a background, a text and an accent color, the rest

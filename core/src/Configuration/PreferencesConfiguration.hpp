@@ -24,25 +24,28 @@ namespace IWXMVM
 
         // the editor's palette (UI::Palettes), as the launcher keeps it too; "custom" the user's own, of these (0xRRGGBB)
         // (a first start's: the T6Iris look, black glass with white text)
-        std::string palette = "custom";
+        // (since appearance version 2 a first start's is Studio: solid dark panels, one blue accent, Segoe UI, no
+        // glass or borders; a config of an older version is moved to it once, see Deserialize)
+        static constexpr int APPEARANCE_VERSION = 2;
+        std::string palette = "studio";
         std::uint32_t customBackground = 0x000000;
         std::uint32_t customText = 0xFFFFFF;
         std::uint32_t customAccent = 0x000000;
         // the editor's shape: corners' rounding (0 square to 1 round), spacing (0 compact, 1 as it was, 2 roomy), and
         // frames' borders
         float uiRounding = 1.0f;
-        int uiSpacing = 2;
-        bool uiBorders = true;
+        int uiSpacing = 1;
+        bool uiBorders = false;
         // glass: the editor's panels see-through and frosted over a wallpaper (an image file's path; empty for a soft
         // backdrop of the palette's own)
-        bool uiGlass = true;
+        bool uiGlass = false;
         std::string uiWallpaper;
         // the glass's liquid gradient (without a wallpaper): its glow's colour and the deep colour it glows in, which
         // the editor's own colours come from too (0xRRGGBB)
         std::uint32_t uiGlassColor = 0x000000;
         std::uint32_t uiGlassBase = 0x000000;
         // the editor's font: "" Alte Haas Grotesk (its own), a Windows font's name (UI::Fonts), or a .ttf / .otf file's path
-        std::string uiFont;
+        std::string uiFont = "Segoe UI";
 
         // the game mod the Demo tab last switched to (its name, empty for none), which
         // the launcher starts the game with next; none until a switch

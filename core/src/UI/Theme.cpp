@@ -52,7 +52,8 @@ namespace IWXMVM::UI::Theme
         const auto& p = Current();
         // a step up from raised for a hover, the accent mixed in for what is selected or held
         const auto hover = Mix(p.raised, p.text, 0.08f);
-        const auto selected = Mix(p.raised, p.accent, 0.22f);
+        // (Studio: a selection plainly the accent's, as section titles no longer share its colour)
+        const auto selected = Mix(p.raised, p.accent, p.id == "studio" ? 0.5f : 0.22f);
         const auto held = Mix(p.raised, p.accent, 0.40f);
 
         auto& c = ImGui::GetStyle().Colors;

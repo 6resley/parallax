@@ -11,7 +11,7 @@ using namespace IWXMVM::UI;
 
 TEST("the five studio greys of the mockups and the colored ones, Mono the default, each with an id of its own")
 {
-    CHECK(Palettes::ALL.size() == 13);
+    CHECK(Palettes::ALL.size() == 14);
     CHECK(Palettes::DEFAULT_ID == "mono");
     std::set<std::string_view> ids;
     for (const auto& palette : Palettes::ALL)

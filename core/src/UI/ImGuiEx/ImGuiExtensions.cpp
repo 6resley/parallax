@@ -280,7 +280,16 @@ namespace ImGuiEx
     {
         auto* window = ImGui::GetCurrentWindow();
         CloseReveals(window);
+        // a section's title as a quiet row: its name in the titles' weight on the panel itself, a soft fill only
+        // under the mouse (the accent is kept for what is selected)
+        const auto text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(text.x, text.y, text.z, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(text.x, text.y, text.z, 0.06f));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(text.x, text.y, text.z, 0.10f));
+        ImGui::PushFont(ImGui::GetIO().Fonts->Fonts.Size > 1 ? ImGui::GetIO().Fonts->Fonts[1] : ImGui::GetFont());
         const bool open = ImGui::CollapsingHeader(label, flags);
+        ImGui::PopFont();
+        ImGui::PopStyleColor(3);
         const auto id = ImGui::GetItemID();
         if (ImGui::IsItemToggledOpen() && open)
             openedAt[id] = ImGui::GetTime();

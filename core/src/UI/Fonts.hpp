@@ -15,7 +15,7 @@ namespace IWXMVM::UI::Fonts
     };
 
     inline constexpr std::array<Font, 9> ALL = {{
-        {"Segoe UI", "segoeui.ttf", "segoeuib.ttf"},
+        {"Segoe UI", "segoeui.ttf", "seguisb.ttf"},  // (its semibold for titles: a step of weight, not a shout)
         {"Bahnschrift", "bahnschrift.ttf", "bahnschrift.ttf"},
         {"Arial", "arial.ttf", "arialbd.ttf"},
         {"Verdana", "verdana.ttf", "verdanab.ttf"},

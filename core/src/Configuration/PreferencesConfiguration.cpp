@@ -15,8 +15,15 @@ namespace IWXMVM
         }
 
         Configuration::ReadValueInto<bool>(j, NODE_SHOW_KEYBIND_HINTS, showKeybindHints);
-        Configuration::ReadValueInto<std::string>(j, NODE_PALETTE, palette);
+        // (an appearance saved before the Studio look is left unread once, so the editor comes up in the new one; what
+        // is picked in Preferences after that is kept as before)
+        int appearanceVersion = 1;
         if (j.contains(NODE_APPEARANCE) && j[NODE_APPEARANCE].is_object())
+            Configuration::ReadValueInto<int>(j[NODE_APPEARANCE], "version", appearanceVersion);
+        const bool currentAppearance = appearanceVersion >= APPEARANCE_VERSION;
+        if (currentAppearance)
+            Configuration::ReadValueInto<std::string>(j, NODE_PALETTE, palette);
+        if (currentAppearance && j.contains(NODE_APPEARANCE) && j[NODE_APPEARANCE].is_object())
         {
             const auto& a = j[NODE_APPEARANCE];
             Configuration::ReadValueInto<std::uint32_t>(a, "customBackground", customBackground);
@@ -109,7 +116,8 @@ namespace IWXMVM
     {
         j[NODE_SHOW_KEYBIND_HINTS] = showKeybindHints;
         j[NODE_PALETTE] = palette;
-        j[NODE_APPEARANCE] = {{"customBackground", customBackground},
+        j[NODE_APPEARANCE] = {{"version", APPEARANCE_VERSION},
+                              {"customBackground", customBackground},
                               {"customText", customText},
                               {"customAccent", customAccent},
                               {"rounding", uiRounding},
