@@ -87,6 +87,35 @@ namespace IWXMVM::UI
             return (color & ~IM_COL32_A_MASK) | (static_cast<ImU32>(alpha) << IM_COL32_A_SHIFT);
         }
 
+        // Docked (UI::Layout::IsDocked): layers as a compositing app shows them. Each actor has a label colour, of
+        // these in turn by its id: a square of it by its name, and its clips' bars filled with it, their names dark
+        constexpr std::array<std::uint32_t, 10> LABEL_COLORS = {0xA9A9CA, 0xA9CBC7, 0xE7C19E, 0xB3C7B3, 0xE5BCC9,
+                                                                0xA89677, 0x8FA3E8, 0xD9CF6A, 0x6FBFC2, 0x7DBF7F};
+        constexpr ImU32 LABEL_TEXT = IM_COL32(18, 18, 18, 255);
+        Palettes::Color GetLabel(std::uint32_t id)
+        {
+            return {LABEL_COLORS[id % LABEL_COLORS.size()]};
+        }
+        ImU32 GetLabelFill(std::uint32_t id, bool selected, bool hovered, bool faint)
+        {
+            const auto color = Palettes::Mix(GetLabel(id), {0xFFFFFF}, selected ? 0.35f : hovered ? 0.18f : 0.0f);
+            return Theme::U32(color, faint && !selected && !hovered ? 0.6f : 1.0f);
+        }
+        // the colour of the strips over the lanes (the ruler, the headers of groups): as the panel's header strip
+        ImU32 GetStripColor()
+        {
+            const auto& palette = Theme::Current();
+            return Theme::U32(Palettes::Mix(palette.bg, palette.surface, 0.55f));
+        }
+        // a lane's: sunk a little under the panel, a line of the gaps' colour along its bottom
+        void DrawDockedLane(ImDrawList* drawList, const ImRect& rect)
+        {
+            const auto& palette = Theme::Current();
+            drawList->AddRectFilled(rect.Min, rect.Max, Theme::U32(Palettes::Mix(palette.bg, palette.surface, 0.8f)));
+            drawList->AddLine(ImVec2(rect.Min.x, rect.Max.y - 1), ImVec2(rect.Max.x, rect.Max.y - 1),
+                              Theme::U32(palette.bg));
+        }
+
         std::optional<Types::Dvar> timescale;
 
         // The tracks' rows drawn this frame, in screen coordinates
@@ -1524,7 +1553,11 @@ namespace IWXMVM::UI
     {
         auto drawList = ImGui::GetWindowDrawList();
         const auto& style = ImGui::GetStyle();
-        drawList->AddRectFilled(ruler.Min, ruler.Max, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        const bool docked = Layout::IsDocked();
+        if (docked)
+            drawList->AddRectFilled(ruler.Min, ruler.Max, GetStripColor());
+        else
+            drawList->AddRectFilled(ruler.Min, ruler.Max, ImGui::GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
         drawList->PushClipRect(ruler.Min, ruler.Max, true);
 
         // which part of the demo shows, along the top, when it isn't all of it
@@ -1548,16 +1581,30 @@ namespace IWXMVM::UI
             const auto x = std::floor(axis.ToX(tick));
             drawList->AddLine(ImVec2(x, ruler.Min.y + 3), ImVec2(x, ruler.Max.y), lineColor);
             drawList->AddText(ImGui::GetFont(), labelSize, ImVec2(x + 3, ruler.Min.y + 2),
-                              ImGui::GetColorU32(ImGuiCol_Text),
+                              ImGui::GetColorU32(docked ? ImGuiCol_TextDisabled : ImGuiCol_Text),
                               TimelineMath::FormatRulerTime(tick, spacing.major).c_str());
         });
 
         // the playhead's handle
         const auto playheadX = std::floor(axis.ToX(currentTick));
         const auto handle = ImGui::GetFontSize() * 0.4f;
-        drawList->AddTriangleFilled(ImVec2(playheadX - handle, ruler.Min.y), ImVec2(playheadX + handle, ruler.Min.y),
-                                    ImVec2(playheadX, ruler.Min.y + handle * 1.5f), Theme::Playhead());
-        drawList->AddLine(ImVec2(playheadX, ruler.Min.y), ImVec2(playheadX, ruler.Max.y), Theme::Playhead(), 2.0f);
+        if (docked)
+        {
+            // docked: the time marker's head, a tab that narrows to a point on the ruler's bottom edge, and a hairline
+            const auto half = std::floor(ImGui::GetFontSize() * 0.42f);
+            const auto shoulder = std::floor(ruler.Min.y + ruler.GetHeight() * 0.55f);
+            drawList->AddRectFilled(ImVec2(playheadX - half, ruler.Min.y), ImVec2(playheadX + half + 1, shoulder),
+                                    Theme::Playhead(), 2.0f, ImDrawFlags_RoundCornersTop);
+            drawList->AddTriangleFilled(ImVec2(playheadX - half, shoulder), ImVec2(playheadX + half + 1, shoulder),
+                                        ImVec2(playheadX + 0.5f, ruler.Max.y), Theme::Playhead());
+        }
+        else
+        {
+            drawList->AddTriangleFilled(ImVec2(playheadX - handle, ruler.Min.y),
+                                        ImVec2(playheadX + handle, ruler.Min.y),
+                                        ImVec2(playheadX, ruler.Min.y + handle * 1.5f), Theme::Playhead());
+            drawList->AddLine(ImVec2(playheadX, ruler.Min.y), ImVec2(playheadX, ruler.Max.y), Theme::Playhead(), 2.0f);
+        }
         if (snappedTick &&
             (drag.gesture == Gesture::Move || drag.gesture == Gesture::Scrub || drag.gesture == Gesture::Trim ||
              drag.gesture == Gesture::Range || drag.gesture == Gesture::SpanEnd || drag.gesture == Gesture::SlidePath))
@@ -1730,8 +1777,11 @@ namespace IWXMVM::UI
         if (background)
         {
             auto drawList = ImGui::GetWindowDrawList();
-            drawList->AddRectFilled(rect.Min, rect.Max, ImGui::GetColorU32(ImGuiCol_FrameBg),
-                                    ImGui::GetStyle().FrameRounding);
+            if (Layout::IsDocked())
+                DrawDockedLane(drawList, rect);
+            else
+                drawList->AddRectFilled(rect.Min, rect.Max, ImGui::GetColorU32(ImGuiCol_FrameBg),
+                                        ImGui::GetStyle().FrameRounding);
             DrawLines(rect);
         }
         return rect;
@@ -2597,12 +2647,23 @@ namespace IWXMVM::UI
 
         // the header: its name, which selects it
         SetCursorScreenPos(ImVec2(headerX, y));
-        const auto headerWidth = axis.x0 - headerX - 6;
+        // (docked: room before the name for its label's square)
+        const bool docked = Layout::IsDocked();
+        const auto labelSize = std::floor(GetFontSize() * 0.75f);
+        if (docked)
+            SetCursorScreenPos(ImVec2(headerX + labelSize + std::floor(GetFontSize() * 0.5f), y));
         if (Selectable(std::format("{} {}##actor", GetRowIcon(actor), actor.name).c_str(),
-                       Components::Actors::GetSelected() == actor.id, 0, ImVec2(headerWidth, blockHeight)))
+                       Components::Actors::GetSelected() == actor.id, 0,
+                       ImVec2(axis.x0 - 6 - GetCursorScreenPos().x, blockHeight)))
         {
             Components::Actors::Select(actor.id);
             UIManager::Get().SelectTab(Tab::Scene, Page::Actors);
+        }
+        if (docked)
+        {
+            const auto top = std::floor(y + (GetTextLineHeight() - labelSize) * 0.5f) + 1;
+            drawList->AddRectFilled(ImVec2(headerX + 2, top), ImVec2(headerX + 2 + labelSize, top + labelSize),
+                                    Theme::U32(GetLabel(actor.id)), 2.0f);
         }
         SetItemTooltip(
             "Double-click the lane to add a clip there, right-click it for more; drag a clip to move it, or its ends "
@@ -2612,7 +2673,10 @@ namespace IWXMVM::UI
         // one block of rows: events along the top, the clips, the Face row's under them when it has its own face or
         // face clips, and its keys under those when it moves by keys
         const ImRect block(ImVec2(axis.x0, y), ImVec2(axis.x0 + axis.width, y + blockHeight));
-        drawList->AddRectFilled(block.Min, block.Max, GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
+        if (docked)
+            DrawDockedLane(drawList, block);
+        else
+            drawList->AddRectFilled(block.Min, block.Max, GetColorU32(ImGuiCol_FrameBg), style.FrameRounding);
         DrawLines(block);
         const auto eventsLane = lanes.size();
         const auto events =
@@ -2916,11 +2980,15 @@ namespace IWXMVM::UI
             const bool hovered = lanesHovered && drag.gesture == Gesture::None && rect.Contains(mouse);
             // (those Auto transitions put in are paler, marked with a link)
             const bool chained = clip.chain != Types::ActorChain::None;
+            // (docked: a bar of the actor's label colour, its name dark on it)
+            const bool docked = Layout::IsDocked();
+            const auto nameColor = docked ? LABEL_TEXT : GetColorU32(ImGuiCol_Text);
             drawList->AddRectFilled(rect.Min, rect.Max,
-                                    GetColorU32(selected  ? ImGuiCol_ButtonActive
-                                                : hovered ? ImGuiCol_ButtonHovered
-                                                          : ImGuiCol_Button,
-                                                chained && !selected && !hovered ? 0.55f : 1.0f),
+                                    docked ? GetLabelFill(actor.id, selected, hovered, chained)
+                                           : GetColorU32(selected  ? ImGuiCol_ButtonActive
+                                                         : hovered ? ImGuiCol_ButtonHovered
+                                                                   : ImGuiCol_Button,
+                                                         chained && !selected && !hovered ? 0.55f : 1.0f),
                                     style.FrameRounding);
             // the blend in, as a ramp in the clip's bottom pixels under its name, rising from the clip's start to where
             // it has taken over (no gradient)
@@ -2959,10 +3027,10 @@ namespace IWXMVM::UI
             const auto label =
                 std::string(chained ? ICON_FA_LINK " " : "") + (anchored ? ICON_FA_ANCHOR " " : "") + shownName;
             if (compact)
-                drawList->AddText(GetFont(), GetFontSize() * 0.75f, ImVec2(rect.Min.x + 4, row.Min.y + 1),
-                                  GetColorU32(ImGuiCol_Text), label.c_str());
+                drawList->AddText(GetFont(), GetFontSize() * 0.75f, ImVec2(rect.Min.x + 4, row.Min.y + 1), nameColor,
+                                  label.c_str());
             else
-                drawList->AddText(ImVec2(rect.Min.x + 4, row.Min.y + style.FramePadding.y), GetColorU32(ImGuiCol_Text),
+                drawList->AddText(ImVec2(rect.Min.x + 4, row.Min.y + style.FramePadding.y), nameColor,
                                   label.c_str());
             drawList->PopClipRect();
             // (taken a little past its ends, which trim it)
@@ -3299,7 +3367,7 @@ namespace IWXMVM::UI
                                         WithAlpha(SPAN_COLOR, 24));
             }
         }
-        line(currentTick, Theme::Playhead(), 2.0f);
+        line(currentTick, Theme::Playhead(), Layout::IsDocked() ? 1.0f : 2.0f);
         if (snappedTick &&
             (drag.gesture == Gesture::Move || drag.gesture == Gesture::Scrub || drag.gesture == Gesture::Trim ||
              drag.gesture == Gesture::Range || drag.gesture == Gesture::SpanEnd || drag.gesture == Gesture::SlidePath))
