@@ -149,6 +149,12 @@ namespace IWXMVM::IW4::Addresses
     // void CG_PlayBoltedEffect(int localClientNum, const FxEffectDef* fx, int dobjHandle, unsigned int boneName),
     // cdecl (Game::CG_PlayBoltedEffect): plays an effect that stays on a bone of a client handle's model object
     constexpr std::uintptr_t CG_PlayBoltedEffect = 0x430E10;
+    // void FX_PlayOrientedEffect(int localClientNum, const FxEffectDef* fx, int msecBegin, const float* origin,
+    // const float (*axis)[3]), cdecl: plays an effect at a point of the world (found beside FX_PlayBoltedEffect
+    // 0x4C6820, which CG_PlayBoltedEffect calls with the time below)
+    constexpr std::uintptr_t FX_PlayOrientedEffect = 0x4C3340;
+    // int: the client game's time, as CG_PlayBoltedEffect gives it to the effects
+    constexpr std::uintptr_t CgTime = 0x85B6D0;
 
     // snd_alias_t* Com_PickSoundAlias(const char* name), cdecl: one of a sound alias's variants, null for none (a jump
     // to 0x4ABAD0; the client's own sounds by name go through it, 0x486931)

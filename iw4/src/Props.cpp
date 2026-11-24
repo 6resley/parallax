@@ -4,6 +4,7 @@
 #include "Events.hpp"
 #include "Utilities/MathUtils.hpp"
 #include "Components/Actors.hpp"
+#include "Components/CameraManager.hpp"
 #include "Components/Loadouts.hpp"
 #include "Components/Playback.hpp"
 #include "Components/Props.hpp"
@@ -1012,6 +1013,35 @@ namespace IWXMVM::IW4::Props
             // how far a play of each movement animation goes, told to core once it has the catalog (which forgets
             // what it knew of the animations before)
             std::vector<std::pair<std::string, glm::vec2>> motions;
+            std::size_t measuredMotions = 0;
+
+            // How far an animation moves its root in a play: the last key of its delta translation less the first
+            // (the game's XAnimParts::deltaPart->trans, keys packed as bytes or shorts scaled into a box). Nothing
+            // for an animation without one, or with a single key.
+            std::optional<glm::vec2> MeasureMotion(const ActorTest::XAnimParts* parts)
+            {
+                constexpr std::size_t DELTA_PART = 0x54;
+                const auto deltaPart = *reinterpret_cast<const std::uint8_t* const*>(
+                    reinterpret_cast<const std::uint8_t*>(parts) + DELTA_PART);
+                if (!deltaPart)
+                    return std::nullopt;
+                const auto trans = *reinterpret_cast<const std::uint8_t* const*>(deltaPart);
+                if (!trans)
+                    return std::nullopt;
+                const auto size = *reinterpret_cast<const std::uint16_t*>(trans);
+                const bool bytes = trans[2] != 0;
+                if (size == 0)
+                    return std::nullopt;
+                const auto scale = reinterpret_cast<const float*>(trans + 0x10);
+                const auto frames = *reinterpret_cast<const std::uint8_t* const*>(trans + 0x1C);
+                if (!frames)
+                    return std::nullopt;
+                const auto key = [&](std::size_t index, int axis) {
+                    return bytes ? static_cast<float>(frames[index * 3 + axis])
+                                 : static_cast<float>(reinterpret_cast<const std::uint16_t*>(frames)[index * 3 + axis]);
+                };
+                return glm::vec2((key(size, 0) - key(0, 0)) * scale[0], (key(size, 1) - key(0, 1)) * scale[1]);
+            }
             std::set<std::uint32_t> failed;        // actors that couldn't be built, until the scene changes
 
             bool UsesHandle(std::int32_t handle)
@@ -1477,22 +1507,54 @@ namespace IWXMVM::IW4::Props
 
             void PlayOn(const Built& slot, void* fx, const std::string& tag)
             {
-                const auto bone = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(tag.c_str());
-                if (!fx || bone == 0)
+                const auto name = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(tag.c_str());
+                if (!fx || name == 0)
+                    return;
+                // Played where the bone is now, turned as it is, and not bolted to it: the game ends an effect bolted
+                // to an entity it doesn't have in the demo's snapshot, which ours never are (no flash was ever seen).
+                std::uint8_t bone = 254;
+                float axis[9]{}, origin[3]{};
+                CrashLog::SetNote("actors: finding the bone an effect plays on");
+                const bool found =
+                    reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, name, &bone) &&
+                    reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
+                        Entity(slot.handle), slot.obj, bone, axis, origin);
+                static int told = 0;
+                if (told < 4 && ++told)
+                    LOG_DEBUG("IW4 actors: an effect on {}: {} ({:.0f} {:.0f} {:.0f}, forward {:.2f} {:.2f} {:.2f})", tag,
+                              found ? "the bone is there" : "the character has no such bone", origin[0], origin[1],
+                              origin[2], axis[0], axis[1], axis[2]);
+                if (!found)
                     return;
                 CrashLog::SetNote("actors: playing an effect on a character's bone");
-                reinterpret_cast<CG_PlayBoltedEffect_t>(Addresses::CG_PlayBoltedEffect)(0, fx, slot.handle, bone);
+                using FX_PlayOrientedEffect_t = void(__cdecl*)(std::int32_t localClientNum, void* fx,
+                                                               std::int32_t msecBegin, const float* origin,
+                                                               const float* axis);
+                reinterpret_cast<FX_PlayOrientedEffect_t>(Addresses::FX_PlayOrientedEffect)(
+                    0, fx, *reinterpret_cast<std::int32_t*>(Addresses::CgTime), origin, axis);
             }
 
             void PlayEvents(std::uint32_t tick)
             {
                 const auto from = eventsTick;
                 eventsTick = tick;
+                static int untilTold = 0;
+                const bool tell = --untilTold <= 0;
+                if (tell)
+                    untilTold = 120;
                 if (!from || tick <= *from || tick - *from > MAX_EVENT_STEP)
+                {
+                    if (tell && from && tick != *from)
+                        LOG_DEBUG("IW4 actors: no events played from tick {} to {}", *from, tick);
                     return;
+                }
                 for (const auto& actor : scene)
                 {
                     const auto found = built.find(actor.id);
+                    if (tell && !actor.events.empty())
+                        LOG_DEBUG("IW4 actors: \"{}\" at tick {}: {} event(s), the first at {}, built {}, drawn {}",
+                                  actor.name, tick, actor.events.size(), actor.events[0].tick, found != built.end(),
+                                  found != built.end() && found->second.drawn);
                     if (found == built.end() || !found->second.drawn || actor.events.empty())
                         continue;
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, *from, tick))
@@ -1576,7 +1638,7 @@ namespace IWXMVM::IW4::Props
             static int framesUntilCheck = 0;
             if (--framesUntilCheck > 0)
                 return;
-            framesUntilCheck = 125;
+            framesUntilCheck = 30;
             std::error_code error;
             const auto file = ActorTest::GetIrisFolder() / "add-actor.txt";
             if (!std::filesystem::exists(file, error))
@@ -1608,6 +1670,76 @@ namespace IWXMVM::IW4::Props
                 return;
             }
             // ("pack <zone>" loads one of IW4x's team zones; "fire" has every actor fire a burst in a moment)
+            // ("play", "pause" and "seek <tick>" work the timeline; "weapon <name>" gives every actor that weapon;
+            // "cmd <text>" is a console command)
+            if (body == "play" || body == "pause")
+            {
+                if (Components::Playback::IsPaused() == (body == "play"))
+                    Components::Playback::TogglePaused();
+                LOG_INFO("IW4 actors: add-actor.txt: {} at tick {}", body, Components::Playback::GetActorTick());
+                return;
+            }
+            // ("cam <x> <y> <z> <tx> <ty> <tz>" puts the free camera at a point looking at another; "camactor <n>
+            // <distance> <height> <degrees>" puts it that far from the n-th actor, around it by the degrees from its
+            // front)
+            if (body.starts_with("cam ") || body.starts_with("camactor "))
+            {
+                glm::vec3 from{}, to{};
+                if (body.starts_with("cam "))
+                {
+                    std::istringstream words(body.substr(4));
+                    words >> from.x >> from.y >> from.z >> to.x >> to.y >> to.z;
+                }
+                else
+                {
+                    std::istringstream words(body.substr(9));
+                    std::size_t index = 0;
+                    float distance = 100.0f, height = 50.0f, degrees = 0.0f;
+                    words >> index >> distance >> height >> degrees;
+                    const auto actors = Components::Actors::GetActors();
+                    if (index >= actors.size())
+                        return;
+                    const auto placement =
+                        Components::Actors::EvaluatePlacement(actors[index], Components::Playback::GetActorTick());
+                    const auto angle = glm::radians(placement.yaw + degrees);
+                    to = placement.position + glm::vec3(0.0f, 0.0f, height);
+                    from = to + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * distance;
+                }
+                auto& cameras = Components::CameraManager::Get();
+                // (switching to the free camera starts it where the view was: it is placed after that)
+                cameras.SetActiveCamera(Components::Camera::Mode::Free);
+                auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+                camera->GetPosition() = from;
+                camera->SetForwardVector(glm::normalize(to - from));
+                LOG_INFO("IW4 actors: add-actor.txt: the free camera is at {:.0f} {:.0f} {:.0f} looking at {:.0f} {:.0f} "
+                         "{:.0f}",
+                         from.x, from.y, from.z, to.x, to.y, to.z);
+                return;
+            }
+            if (body.starts_with("seek "))
+            {
+                Components::Playback::SeekTimeline(std::atoll(body.c_str() + 5));
+                LOG_INFO("IW4 actors: add-actor.txt: seeking to tick {}", body.substr(5));
+                return;
+            }
+            if (body.starts_with("cmd "))
+            {
+                Functions::Cbuf_AddText(body.substr(4) + "\n");
+                LOG_INFO("IW4 actors: add-actor.txt: console command \"{}\"", body.substr(4));
+                return;
+            }
+            if (body.starts_with("weapon "))
+            {
+                for (auto actor : Components::Actors::GetActors())
+                {
+                    if (!Characters::IsPerson(actor))
+                        continue;
+                    actor.weapon = body.substr(7);
+                    Components::Actors::Update(actor, false, "Test weapon");
+                    LOG_INFO("IW4 actors: add-actor.txt: \"{}\" gets the weapon \"{}\"", actor.name, actor.weapon);
+                }
+                return;
+            }
             if (body.starts_with("pack "))
             {
                 Packs::Request(body.substr(5));
@@ -1720,7 +1852,8 @@ namespace IWXMVM::IW4::Props
         {
             for (const auto& [name, motion] : Characters::motions)
                 Components::Actors::SetAnimationMotion(name, motion);
-            LOG_INFO("IW4 actors: {} movement animations have a speed for paths", Characters::motions.size());
+            LOG_INFO("IW4 actors: {} movement animations have a speed for paths ({} measured from the animation)",
+                     Characters::motions.size(), Characters::measuredMotions);
         }
 
         bool CharactersUseHandle(std::int32_t handle)
@@ -1733,6 +1866,7 @@ namespace IWXMVM::IW4::Props
             using ModelKind = Types::ActorCatalog::ModelKind;
             ActorTest::animations.clear();
             Characters::motions.clear();
+            Characters::measuredMotions = 0;
             reinterpret_cast<DB_EnumXAssets_t>(Addresses::DB_EnumXAssets)(
                 ActorTest::ASSET_TYPE_XANIMPARTS, ActorTest::CollectAnimation, &ActorTest::animations, false);
 
@@ -1812,7 +1946,20 @@ namespace IWXMVM::IW4::Props
                         speed = 76.0f;
                     else if (has("run"))
                         speed = 190.0f;
-                    if (speed > 0.0f)
+                    // (what the animation itself moves its root by in a play, where it has that: measured, it is the
+                    // truth, and feet on the ground don't slide)
+                    const auto measured = Characters::MeasureMotion(parts);
+                    if (measured && glm::length(*measured) > 4.0f)
+                    {
+                        if (Characters::motions.size() < 12 || has("sprint"))
+                            LOG_DEBUG("IW4 actors: \"{}\" moves {:.1f} {:.1f} in {:.2f} s ({:.0f} units a second; "
+                                      "by its name {:.0f})",
+                                      name, measured->x, measured->y, animation.duration,
+                                      glm::length(*measured) / std::max(animation.duration, 0.01f), speed);
+                        Characters::motions.emplace_back(name, *measured);
+                        ++Characters::measuredMotions;
+                    }
+                    else if (speed > 0.0f)
                     {
                         const auto distance = speed * animation.duration;
                         const glm::vec2 motion = has("_back")    ? glm::vec2(-0.7f * distance, 0.0f)
