@@ -156,6 +156,13 @@ namespace IWXMVM::IW4::Addresses
     // GfxWorld*: the map the renderer draws (Game::SortWorldSurfaces takes it from here); its GfxWorldDpvsStatic is at
     // 0x1C8 in it (read from the running game: the static model and surface counts and ranges)
     constexpr std::uintptr_t GfxWorldPtr = 0x66DEE94;
+    // void CG_SpawnTracer(int localClientNum, const float* start, const float* end, centity_t* shooter, int weaponIndex),
+    // cdecl (the function with the "no tracer" warning's string; three callers push five arguments): draws the
+    // weapon's tracer along a line, where it is long enough for one
+    constexpr std::uintptr_t CG_SpawnTracer = 0x431BA0;
+    // WeaponDef* BG_GetWeaponDef(int index), cdecl: the match's weapons by index. (Its table isn't read directly:
+    // IW4x patches this function to read a larger table of its own.)
+    constexpr std::uintptr_t BG_GetWeaponDef = 0x440EB0;
     // int: the client game's time, as CG_PlayBoltedEffect gives it to the effects
     constexpr std::uintptr_t CgTime = 0x85B6D0;
 

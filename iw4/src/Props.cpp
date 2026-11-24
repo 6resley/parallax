@@ -1664,6 +1664,124 @@ namespace IWXMVM::IW4::Props
                     0, fx, *reinterpret_cast<std::int32_t*>(Addresses::CgTime), origin, axis);
             }
 
+            // A shot's bullet: from the gun's tag_flash the way it points (a little off, as bullets go), to what the map
+            // has there. The game's own tracer is drawn along it (CG_SpawnTracer, with a weapon of the match that has
+            // one), and one of the map's bullet hit effects played where it lands, turned to the surface.
+            using CG_SpawnTracer_t = void(__cdecl*)(std::int32_t localClientNum, const float* start, const float* end,
+                                                    const std::uint8_t* shooter, std::int32_t weaponIndex);
+            constexpr std::size_t CENTITY_NUMBER = 0xDC;  // the entity's number, which the game compares with the player's
+            std::optional<std::int32_t> tracerWeapon;  // (0: no weapon of the match has a tracer)
+
+            std::int32_t FindTracerWeapon()
+            {
+                if (tracerWeapon)
+                    return *tracerWeapon;
+                tracerWeapon = 0;
+                std::int32_t any = 0;
+                constexpr std::size_t TRACER_TYPE = 0x5C0;  // in the game's WeaponDef
+                // (through the game's own BG_GetWeaponDef: IW4x moves the table it reads to one of its own)
+                using BG_GetWeaponDef_t = const std::uint8_t*(__cdecl*)(std::int32_t index);
+                const auto get = reinterpret_cast<BG_GetWeaponDef_t>(Addresses::BG_GetWeaponDef);
+                for (std::int32_t index = 1; index < 256 && *tracerWeapon == 0; ++index)
+                {
+                    MEMORY_BASIC_INFORMATION info{};
+                    const auto def = get(index);
+                    if (!def || !VirtualQuery(def + TRACER_TYPE, &info, sizeof(info)) ||
+                        info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+                        continue;
+                    if (*reinterpret_cast<const void* const*>(def + TRACER_TYPE))
+                        tracerWeapon = index;
+                    else if (any == 0)
+                        any = index;
+                }
+                // (a weapon without a tracer of its own gets the game's default one)
+                const bool own = *tracerWeapon != 0;
+                if (!own)
+                    tracerWeapon = any;
+                LOG_INFO("IW4 actors: tracers are {}",
+                         *tracerWeapon ? std::format("those of the match's weapon {}{}", *tracerWeapon,
+                                                     own ? "" : " (the game's default tracer)")
+                                       : "off: the match has no weapons");
+                return *tracerWeapon;
+            }
+
+            void* FindImpact()
+            {
+                for (const auto name : {"impacts/large_concrete_1", "impacts/small_concrete", "impacts/default_hit",
+                                        "impacts/large_metalhit_1", "impacts/small_metalhit_1"})
+                    if (const auto found = effects.find(name); found != effects.end())
+                        return found->second;
+                for (const auto part : {"concrete", "default", "metal", "brick", ""})
+                    for (const auto& [name, fx] : effects)
+                        if (name.starts_with("impacts/") && name.find(part) != std::string::npos &&
+                            name.find("flesh") == std::string::npos)
+                            return fx;
+                return nullptr;
+            }
+
+            void Shoot(const Built& slot, const Types::ActorEvent& event, std::uint32_t shot)
+            {
+                const auto name = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)("tag_flash");
+                std::uint8_t bone = 254;
+                float axis[9]{}, origin[3]{};
+                if (name == 0 || !reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, name, &bone) ||
+                    !reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
+                        Entity(slot.handle), slot.obj, bone, axis, origin))
+                    return;
+                // (off its line by up to the event's spread in degrees, a degree where it has none: the same for the
+                // same shot, so a frame recorded twice is the same twice)
+                const auto spread = glm::radians(event.spread >= 0.0f ? event.spread : 1.0f);
+                const auto noise = [&](std::uint32_t salt) {
+                    auto value = (event.tick + shot * 7919u + salt * 104729u) * 2654435761u;
+                    value ^= value >> 15;
+                    return (value & 0xFFFF) / 32767.5f - 1.0f;
+                };
+                const glm::vec3 forward(axis[0], axis[1], axis[2]), left(axis[3], axis[4], axis[5]),
+                    up(axis[6], axis[7], axis[8]);
+                const auto direction =
+                    glm::normalize(forward + left * (std::tan(spread) * noise(1)) + up * (std::tan(spread) * noise(2)));
+                const glm::vec3 start(origin[0], origin[1], origin[2]);
+                CrashLog::SetNote("actors: tracing a shot");
+                const auto hit = Trace(start, start + direction * 8000.0f);
+
+                static bool told = false;
+                const auto fx = event.hits && hit.hit ? FindImpact() : nullptr;
+                const auto weapon = event.tracers ? FindTracerWeapon() : 0;
+                if (!std::exchange(told, true))
+                    LOG_INFO("IW4 actors: a shot goes from {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f} ({}, {}, {})",
+                             start.x, start.y, start.z, hit.point.x, hit.point.y, hit.point.z,
+                             hit.hit ? "the map is hit there" : "nothing is hit", weapon ? "with a tracer" : "no tracer",
+                             fx ? "with the hit's effect" : "no hit effect");
+                if (weapon)
+                {
+                    const float from[3] = {start.x, start.y, start.z};
+                    const float to[3] = {hit.point.x, hit.point.y, hit.point.z};
+                    CrashLog::SetNote("actors: spawning a tracer");
+                    // (the shooter's entity is read for whose tracer it is: ours says it isn't the player's own)
+                    const auto shooter = Entity(slot.handle);
+                    *reinterpret_cast<std::int32_t*>(shooter + CENTITY_NUMBER) = slot.handle;
+                    reinterpret_cast<CG_SpawnTracer_t>(Addresses::CG_SpawnTracer)(0, from, to, shooter, weapon);
+                }
+                if (fx)
+                {
+                    // (the effect's forward is out of the surface)
+                    const auto normal = glm::length(hit.normal) > 0.5f ? glm::normalize(hit.normal) : -direction;
+                    const auto other = std::abs(normal.z) < 0.9f ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+                    const auto side = glm::normalize(glm::cross(other, normal));
+                    const auto third = glm::cross(normal, side);
+                    const float hitAxis[9] = {normal.x, normal.y, normal.z, side.x, side.y, side.z,
+                                              third.x,  third.y,  third.z};
+                    const auto point = hit.point + normal * 0.5f;
+                    const float at[3] = {point.x, point.y, point.z};
+                    using FX_PlayOrientedEffect_t = void(__cdecl*)(std::int32_t localClientNum, void* fx,
+                                                                   std::int32_t msecBegin, const float* origin,
+                                                                   const float* axis);
+                    CrashLog::SetNote("actors: playing a bullet's hit effect");
+                    reinterpret_cast<FX_PlayOrientedEffect_t>(Addresses::FX_PlayOrientedEffect)(
+                        0, fx, *reinterpret_cast<std::int32_t*>(Addresses::CgTime), at, hitAxis);
+                }
+            }
+
             void PlayEvents(std::uint32_t tick)
             {
                 const auto from = eventsTick;
@@ -1699,6 +1817,8 @@ namespace IWXMVM::IW4::Props
                                 LOG_INFO("IW4 actors: \"{}\" fires ({})", actor.name,
                                          flash ? "the game's muzzle flash on tag_flash" : "no muzzle flash is loaded");
                             PlayOn(found->second, flash, "tag_flash");
+                            if (fired.event->tracers || fired.event->hits)
+                                Shoot(found->second, *fired.event, fired.shot);
                             if (found->second.linkedAt)
                                 PlaySound(gunSound, *found->second.linkedAt + glm::vec3(0.0f, 0.0f, 48.0f));
                         }
@@ -2150,6 +2270,7 @@ namespace IWXMVM::IW4::Props
         {
             Packs::ForgetMap();
             Characters::eventsTick.reset();
+            Characters::tracerWeapon.reset();
             Characters::ReleaseAll();
             ActorTest::End("another demo loads");
             ActorTest::animations.clear();
