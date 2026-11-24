@@ -1459,6 +1459,51 @@ namespace IWXMVM::IW4::Props
                 }
             }
 
+            // ---- posing: bones turned from what the animations give them ---------------------------------------------
+            // The game works a model object's skeleton out a bone at a time, as bones are asked for, each from its
+            // parent's finished matrix (DObj::skel.mat, a quaternion and a place per bone, in the world about the
+            // camera). So a bone is asked for first (which finishes it and the bones above it), then turned in place
+            // about its own axes: every bone below it, worked out later in the frame for drawing, follows. Bones are
+            // done from the root outwards, so a turned bone under a turned bone gets both.
+            constexpr std::size_t DOBJ_SKEL_MAT = 0x78;  // DObjAnimMat* (0x20 each: quat x y z w, trans, weight)
+            // (for testing, by add-actor.txt's "bone": turns for every character, in degrees about the bone's axes)
+            std::map<std::string, glm::vec3, std::less<>> testPose;
+
+            void PoseBones(const Built& slot, const std::map<std::string, glm::vec3, std::less<>>& turns)
+            {
+                if (turns.empty())
+                    return;
+                std::vector<std::pair<std::uint8_t, glm::vec3>> bones;
+                for (const auto& [tag, degrees] : turns)
+                {
+                    const auto name = reinterpret_cast<SL_FindString_t>(Addresses::SL_FindString)(tag.c_str());
+                    std::uint8_t bone = 254;
+                    if (name != 0 &&
+                        reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, name, &bone))
+                        bones.emplace_back(bone, degrees);
+                }
+                std::ranges::sort(bones, {}, [](const auto& each) { return each.first; });
+                for (const auto& [bone, degrees] : bones)
+                {
+                    float axis[9]{}, origin[3]{};
+                    CrashLog::SetNote("actors: posing a bone");
+                    if (!reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
+                            Entity(slot.handle), slot.obj, bone, axis, origin))
+                        continue;
+                    const auto mats = *reinterpret_cast<float**>(reinterpret_cast<std::uintptr_t>(slot.obj) + DOBJ_SKEL_MAT);
+                    if (!mats)
+                        continue;
+                    const auto mat = mats + bone * 8;
+                    const glm::quat was(mat[3], mat[0], mat[1], mat[2]);  // (glm's order is w x y z)
+                    const auto now = glm::normalize(was * glm::quat(glm::radians(degrees)));
+                    mat[0] = now.x;
+                    mat[1] = now.y;
+                    mat[2] = now.z;
+                    mat[3] = now.w;
+                    mat[7] = 2.0f;  // (the weight the game keeps with a unit quaternion)
+                }
+            }
+
             void Draw(const Types::Actor& actor, std::uint32_t tick)
             {
                 auto found = built.find(actor.id);
@@ -1542,6 +1587,8 @@ namespace IWXMVM::IW4::Props
                 pose->angles[0] = 0.0f;
                 pose->angles[1] = placement.yaw;
                 pose->angles[2] = 0.0f;
+                // (with the entity where it stands: the skeleton is worked out from there)
+                PoseBones(slot, testPose);
                 if (!slot.linkedAt || glm::distance(*slot.linkedAt, placement.position) > 1.0f)
                 {
                     CrashLog::SetNote("actors: linking a character into the map's visibility cells");
@@ -1786,23 +1833,11 @@ namespace IWXMVM::IW4::Props
             {
                 const auto from = eventsTick;
                 eventsTick = tick;
-                static int untilTold = 0;
-                const bool tell = --untilTold <= 0;
-                if (tell)
-                    untilTold = 120;
                 if (!from || tick <= *from || tick - *from > MAX_EVENT_STEP)
-                {
-                    if (tell && from && tick != *from)
-                        LOG_DEBUG("IW4 actors: no events played from tick {} to {}", *from, tick);
                     return;
-                }
                 for (const auto& actor : scene)
                 {
                     const auto found = built.find(actor.id);
-                    if (tell && !actor.events.empty())
-                        LOG_DEBUG("IW4 actors: \"{}\" at tick {}: {} event(s), the first at {}, built {}, drawn {}",
-                                  actor.name, tick, actor.events.size(), actor.events[0].tick, found != built.end(),
-                                  found != built.end() && found->second.drawn);
                     if (found == built.end() || !found->second.drawn || actor.events.empty())
                         continue;
                     for (const auto& fired : Components::Actors::GetFiredEvents(actor, *from, tick))
@@ -1987,6 +2022,20 @@ namespace IWXMVM::IW4::Props
                 Components::Rendering::SetVisibleElements(body == "pass world"   ? Components::VisibleElements::OnlyWorld
                                                           : body == "pass green" ? Components::VisibleElements::OnlyPlayers
                                                                                  : Components::VisibleElements::Everything);
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
+            // ("bone <name> <x> <y> <z>" turns a bone of every character by degrees about its own axes; "bone clear")
+            if (body.starts_with("bone "))
+            {
+                std::istringstream words(body.substr(5));
+                std::string name;
+                glm::vec3 degrees{};
+                words >> name >> degrees.x >> degrees.y >> degrees.z;
+                if (name == "clear")
+                    Characters::testPose.clear();
+                else
+                    Characters::testPose[name] = degrees;
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
