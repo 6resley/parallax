@@ -1547,6 +1547,13 @@ namespace IWXMVM::UI
             std::optional<Thumbnails::FrameSample> before;
             float shows = 0.0f, scale = 1.0f;
             int tries = 0;
+            // The sky as it was from each place they are played from, the last time nothing was in it: while what is
+            // there differs much (the smoke of an effect before, the scores at a round's end), an effect waits, a
+            // while at most (since: when it came to its place; late: how often in a row a place was waited out)
+            std::vector<std::optional<Thumbnails::FrameSample>> skies;
+            std::vector<int> late;
+            std::size_t skiesSeen = 0;
+            double since = 0.0;
             // the game's HUD as it was: hidden meanwhile (its crosshair and scores aren't in the pictures)
             std::optional<Types::HudInfo> hud;
         };
@@ -1759,8 +1766,8 @@ namespace IWXMVM::UI
                     !skipped.contains(*name) && (anew || !Thumbnails::Exists(EFFECT_PICTURES, *name)))
                     effectPictures.names.push_back(*name);
             }
-            // (well over the roofs: the places they are played from are some way about it)
-            effectPictures.centre = position + glm::vec3(0.0f, 0.0f, 600.0f);
+            // (not far up: what the map's sky is made of is above it)
+            effectPictures.centre = position + glm::vec3(0.0f, 0.0f, 250.0f);
             camera->GetPosition() = effectPictures.centre;
             if (effectPictures.wasPaused)
                 Components::Playback::TogglePaused();
@@ -1809,6 +1816,8 @@ namespace IWXMVM::UI
                         std::ranges::stable_sort(order, {}, [&](int way) { return job.brightness[way]; });
                         job.ways.assign(order.begin(), order.begin() + EFFECT_WAYS / 2);
                         std::ranges::sort(job.ways);
+                        job.skies.assign(job.ways.size() * 2, std::nullopt);
+                        job.late.assign(job.ways.size() * 2, 0);
                         std::string ways;
                         for (const auto way : job.ways)
                             ways += std::format("{} ", way);
@@ -1816,6 +1825,22 @@ namespace IWXMVM::UI
                                  "{:.0f} to {:.0f})",
                                  ways, job.brightness[order.front()], job.brightness[order.back()]);
                     }
+                }
+            }
+            else if (job.skiesSeen < job.skies.size())
+            {
+                // then the sky from each place
+                const auto place = job.skiesSeen;
+                const auto turn =
+                    glm::radians(static_cast<float>(job.ways[place % job.ways.size()]) * 360.0f / EFFECT_WAYS);
+                const glm::vec3 outwards(std::cos(turn), std::sin(turn), 0.0f);
+                camera->GetPosition() = job.centre + outwards * (place < job.ways.size() ? 300.0f : 600.0f);
+                camera->SetForwardVector(glm::normalize(outwards + glm::vec3(0.0f, 0.0f, 0.8f)));
+                if (++job.waited >= 4)
+                {
+                    job.skies[place] = Thumbnails::Sample(0.78f);
+                    job.waited = 0;
+                    ++job.skiesSeen;
                 }
             }
             else
@@ -1838,13 +1863,40 @@ namespace IWXMVM::UI
                     glm::radians(static_cast<float>(job.ways[place % job.ways.size()]) * 360.0f / EFFECT_WAYS);
                 const glm::vec3 outwards(std::cos(turn), std::sin(turn), 0.0f);
                 const auto forward = glm::normalize(outwards + glm::vec3(0.0f, 0.0f, 0.8f));
-                camera->GetPosition() = job.centre + outwards * (place < job.ways.size() ? 350.0f : 700.0f);
+                camera->GetPosition() = job.centre + outwards * (place < job.ways.size() ? 300.0f : 600.0f);
                 camera->SetForwardVector(forward);
-                ++job.waited;
-                // (the camera has turned for a few frames, then it plays)
+                if (job.waited < 5)
+                    ++job.waited;
+                if (job.waited == 4)
+                    job.since = ImGui::GetTime();
+                // (the camera has turned for a few frames, then it plays, once the sky there is clear)
                 if (job.waited == 5)
                 {
                     job.before = Thumbnails::Sample(0.78f);
+                    auto& sky = job.skies[place];
+                    if (job.tries == 0 && job.before && sky)
+                    {
+                        const bool clear = Changed(*sky, *job.before) < 0.3f;
+                        const bool waitedOut = ImGui::GetTime() - job.since > 8.0;
+                        if (!clear && !waitedOut)
+                            --job.waited;
+                        else if (clear)
+                        {
+                            sky = job.before;
+                            job.late[place] = 0;
+                        }
+                        // (waited out twice running: the sky itself has changed, the clouds having moved)
+                        else if (++job.late[place] >= 2)
+                        {
+                            sky = job.before;
+                            job.late[place] = 0;
+                        }
+                    }
+                }
+                constexpr std::array MOMENTS{0.06, 0.2, 0.45, 0.8};
+                if (job.waited == 5)
+                {
+                    ++job.waited;
                     job.shows = 0.0f;
                     std::ofstream(Thumbnails::GetFolder(EFFECT_PICTURES) / "_playing.txt", std::ios::trunc)
                         << name << "\n"
@@ -1852,8 +1904,7 @@ namespace IWXMVM::UI
                     Components::Props::RequestEffectShot({name, camera->GetPosition() + forward * distance});
                     job.played = ImGui::GetTime();
                 }
-                constexpr std::array MOMENTS{0.06, 0.2, 0.45, 0.8};
-                if (job.waited > 5 && ImGui::GetTime() - job.played >= MOMENTS[job.frame])
+                else if (job.waited > 5 && ImGui::GetTime() - job.played >= MOMENTS[job.frame])
                 {
                     if (const auto now = Thumbnails::Sample(0.78f); now && job.before)
                         job.shows = std::max(job.shows, Changed(*job.before, *now));
