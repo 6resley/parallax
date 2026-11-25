@@ -4,6 +4,7 @@
 #include "UI/Theme.hpp"
 
 #include "Mod.hpp"
+#include "Version.hpp"
 #include "Resources.hpp"
 #include "Components/CaptureManager.hpp"
 #include "Components/KeyframeManager.hpp"
@@ -112,7 +113,7 @@ namespace IWXMVM::UI::GettingStarted
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - padding.x * 2);
 
         ImGui::PushFont(UIManager::Get().GetBoldFont());
-        ImGui::TextUnformatted("Welcome to T6Iris");
+        ImGui::TextUnformatted(std::format("Welcome to {}", ModName(Mod::GetGameInterface()->GetGame())).c_str());
         ImGui::PopFont();
         ImGui::SameLine();
         const auto closeSize = ImGui::GetFrameHeight();

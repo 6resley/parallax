@@ -15,6 +15,7 @@
 #include "UI/UIManager.hpp"
 #include "UI/Components/ActorsMenu.hpp"
 #include "UI/Components/Timeline.hpp"
+#include "UI/Commands.hpp"
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
@@ -2311,6 +2312,12 @@ namespace IWXMVM::IW4::Props
                     Components::Actors::Update(*actor, false, "Test keys");
                 }
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
+            // ("run <command>" does one of the editor's commands, by its id: "run file.preferences")
+            if (body.starts_with("run "))
+            {
+                LOG_INFO("IW4 actors: add-actor.txt: {}: {}", body, UI::Commands::Run(body.substr(4)));
                 return;
             }
             if (body == "undo")
