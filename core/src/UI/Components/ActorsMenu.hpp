@@ -252,6 +252,8 @@ namespace IWXMVM::UI
         // effect's; what it chose, its search and category
         bool openEffectBrowser = false;
         bool effectBrowserAdds = false;
+        // the event (of the selected actor) the effect library chooses for, if it does
+        std::optional<std::uint32_t> effectBrowserEvent;
         std::string effectBrowsed;
         std::string effectBrowserFilter;
         std::string effectBrowserCategory = "All";

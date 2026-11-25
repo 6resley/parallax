@@ -2276,6 +2276,28 @@ namespace IWXMVM::IW4::Props
                 }
                 return;
             }
+            // ("event <effect>" gives the selected actor an Effect event of that effect at the playhead, selected;
+            // "undo" takes the last change to the actors back)
+            if (body.starts_with("event "))
+            {
+                const auto selected = Components::Actors::GetSelected();
+                if (!selected)
+                    return;
+                Types::ActorEvent event;
+                event.type = Types::ActorEventType::Effect;
+                event.tick = Components::Playback::GetActorTick();
+                event.effect = body.substr(6);
+                event.tag = "j_spine4";
+                const auto id = Components::Actors::AddEvent(*selected, event);
+                Components::Actors::SelectEvent(id);
+                LOG_INFO("IW4 actors: add-actor.txt: {} (event {})", body, id);
+                return;
+            }
+            if (body == "undo")
+            {
+                LOG_INFO("IW4 actors: add-actor.txt: undo: {}", Components::Actors::Undo());
+                return;
+            }
             if (body == "fire")
             {
                 for (const auto& actor : Components::Actors::GetActors())

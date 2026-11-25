@@ -2076,6 +2076,7 @@ namespace IWXMVM::UI
             {
                 openEffectBrowser = true;
                 effectBrowserAdds = true;
+                effectBrowserEvent.reset();
                 effectBrowsed.clear();
             }
             ImGuiEx::Keyframeable::Record("actors.add.effect");
@@ -2127,6 +2128,7 @@ namespace IWXMVM::UI
             {
                 openEffectBrowser = true;
                 effectBrowserAdds = true;
+                effectBrowserEvent.reset();
                 effectBrowsed.clear();
             }
             ImGuiEx::Keyframeable::Record("actors.add.effect");
@@ -5678,35 +5680,47 @@ namespace IWXMVM::UI
     {
         const bool hit = event.type == Types::ActorEventType::Hit;
         Label("Effect");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        const auto preview = event.effect.empty() ? std::string(hit ? "Blood" : "Choose an effect") : event.effect;
-        const bool effectOpen = ImGui::BeginCombo("##eventEffect", preview.c_str(), ImGuiComboFlags_HeightLarge);
-        ImGuiEx::Keyframeable::Record("actors.event.effect");
-        if (effectOpen)
+        // its picture (the moments of it play under the mouse) with its name beside it: a click opens the effect
+        // library to choose another
         {
-            FilterField("##effectFilter", effectFilter);
-            if (hit && effectFilter.empty() && ImGui::Selectable("Blood", event.effect.empty()))
-                event.effect.clear();
-            // blood first for hits
-            std::vector<const std::string*> effects;
-            for (const auto& effect : catalog.effects)
-                if (MatchesFilter(effect, effectFilter))
-                    effects.push_back(&effect);
-            if (hit)
-                std::ranges::stable_sort(effects, {}, [](const std::string* effect) {
-                    return effect->find("flesh") == std::string::npos && effect->find("blood") == std::string::npos;
-                });
-            constexpr std::size_t MAX_LISTED = 400;
-            for (std::size_t i = 0; i < effects.size() && i < MAX_LISTED; ++i)
-                if (ImGui::Selectable(effects[i]->c_str(), event.effect == *effects[i]))
-                    event.effect = *effects[i];
-            if (effects.size() > MAX_LISTED)
-                ImGui::TextDisabled("%zu more; search to find them", effects.size() - MAX_LISTED);
-            if (effects.empty())
-                ImGui::TextDisabled("Nothing found");
-            ImGui::EndCombo();
+            const auto size = std::floor(ImGui::GetFontSize() * 3.7f);
+            const char* none = hit ? "Blood" : "No effect chosen";
+            ImGui::BeginGroup();
+            bool open = ImGui::InvisibleButton("##eventEffect", ImVec2(size, size));
+            const bool over = ImGui::IsItemHovered();
+            const auto moment = over ? static_cast<int>(ImGui::GetTime() * 5.0) % EFFECT_FRAMES : 1;
+            DrawPicture(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                        event.effect.empty() ? nullptr : Thumbnails::Get(EFFECT_PICTURES, event.effect),
+                        ImVec2(static_cast<float>(moment) / EFFECT_FRAMES, 0.0f),
+                        ImVec2(static_cast<float>(moment + 1) / EFFECT_FRAMES, 1.0f), false, over,
+                        hit && event.effect.empty() ? ICON_FA_DROPLET : ICON_FA_WAND_MAGIC_SPARKLES);
+            ImGuiEx::Keyframeable::Record("actors.event.effect");
+            ImGui::SetItemTooltip("%s\nClick to choose from the effect library",
+                                  event.effect.empty() ? none : event.effect.c_str());
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            const auto slash = event.effect.find_last_of('/');
+            const auto shortName = slash == std::string::npos ? event.effect : event.effect.substr(slash + 1);
+            ImGui::TextUnformatted(event.effect.empty() ? none : shortName.c_str());
+            open |= ImGui::Button(ICON_FA_IMAGES "  Effect library...");
+            ImGuiEx::Keyframeable::Record("actors.event.effect.library");
+            if (hit && !event.effect.empty())
+            {
+                ImGui::SameLine();
+                if (ImGui::Button(ICON_FA_DROPLET "  Blood"))
+                    event.effect.clear();
+                ImGui::SetItemTooltip("Back to the blood a hit has of its own");
+            }
+            ImGui::EndGroup();
+            ImGui::EndGroup();
+            if (open)
+            {
+                openEffectBrowser = true;
+                effectBrowserAdds = false;
+                effectBrowserEvent = event.id;
+                effectBrowsed = event.effect;
+            }
         }
-        ImGui::SetItemTooltip("The effects the map and the loaded pack have");
 
         Label("On");
         ImGui::SetNextItemWidth(-FLT_MIN);
@@ -7441,6 +7455,7 @@ namespace IWXMVM::UI
     {
         openEffectBrowser = true;
         effectBrowserAdds = true;
+                effectBrowserEvent.reset();
         effectBrowsed.clear();
         UIManager::Get().SelectTab(PanelLogic::Tab::Scene, PanelLogic::Page::Actors);
     }
@@ -7673,6 +7688,7 @@ namespace IWXMVM::UI
             {
                 openEffectBrowser = true;
                 effectBrowserAdds = false;
+                effectBrowserEvent.reset();
                 effectBrowsed = effect.name;
             }
             ImGuiEx::Keyframeable::Record("actors.effect.name");
@@ -8358,6 +8374,19 @@ namespace IWXMVM::UI
         }
         const auto selected = Components::Actors::GetSelected();
         auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+        // (for an event of the actor's: the effect it plays)
+        if (effectBrowserEvent)
+        {
+            if (!actor)
+                return;
+            const auto event = std::ranges::find(actor->events, *effectBrowserEvent, &Types::ActorEvent::id);
+            if (event == actor->events.end() || event->effect == effectBrowsed)
+                return;
+            event->effect = effectBrowsed;
+            Components::Actors::AddRecentEffect(effectBrowsed);
+            Components::Actors::Update(*actor, false, "change the effect of an event of " + actor->name);
+            return;
+        }
         if (!actor || !actor->effect || actor->effect->name == effectBrowsed)
             return;
         actor->effect->name = effectBrowsed;
