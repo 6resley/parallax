@@ -67,6 +67,8 @@ namespace IWXMVM::UI
     // opens the prop library when the Cast tab is drawn next, and has the pictures of the models it lists taken too
     // if asked (the harness)
     void RequestPropLibrary(bool takePictures);
+    // the same for the selected actor's animation library, when its Animation section is drawn next
+    void RequestAnimationLibrary(bool takePictures);
 
     // opens every section of the Actors panel when it is drawn next, and turns its Advanced switch off (the harness, as
     // each scenario starts)

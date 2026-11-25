@@ -295,6 +295,31 @@ namespace IWXMVM::UI
             return pressed;
         }
 
+        // a square button of a large icon with its name under it (the kinds of event)
+        bool IconTile(const char* id, const char* icon, const char* label, float size)
+        {
+            const bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
+            const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(min, max,
+                                ImGui::GetColorU32(ImGui::IsItemActive()    ? ImGuiCol_ButtonActive
+                                                   : ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered
+                                                                            : ImGuiCol_FrameBg),
+                                ImGui::GetStyle().FrameRounding);
+            auto* icons = UIManager::Get().GetIconFont();
+            const auto iconHeight = icons->FontSize * 1.5f;
+            const auto iconSize = icons->CalcTextSizeA(iconHeight, FLT_MAX, 0.0f, icon);
+            const auto labelSize = ImGui::CalcTextSize(label);
+            const auto gap = size * 0.08f;
+            const auto top = min.y + (size - iconSize.y - gap - labelSize.y) * 0.5f;
+            draw->AddText(icons, iconHeight, ImVec2(std::floor((min.x + max.x - iconSize.x) * 0.5f), std::floor(top)),
+                          Theme::U32(Theme::Current().accent, ImGui::GetStyle().Alpha), icon);
+            draw->AddText(ImVec2(std::floor((min.x + max.x - labelSize.x) * 0.5f),
+                                 std::floor(top + iconSize.y + gap)),
+                          ImGui::GetColorU32(ImGuiCol_Text), label);
+            return pressed;
+        }
+
         struct GridTile
         {
             std::string name;  // under its picture, cut at the tile's width
@@ -303,6 +328,7 @@ namespace IWXMVM::UI
             ImVec2 uv0{0, 0}, uv1{1, 1};
             bool selected = false;
             bool dimmed = false;
+            const char* badge = nullptr;  // an icon in its corner (a favourite's star)
         };
         struct GridResult
         {
@@ -357,6 +383,13 @@ namespace IWXMVM::UI
                             DrawPicture(min, max, each.texture, each.uv0, each.uv1, each.selected, hovered, icon);
                             const auto at = ImGui::GetCursorScreenPos();
                             auto* draw = ImGui::GetWindowDrawList();
+                            if (each.badge)
+                            {
+                                const ImVec2 corner(min.x + 4.0f, min.y + 3.0f);
+                                draw->AddText(ImVec2(corner.x + 1.0f, corner.y + 1.0f), IM_COL32(0, 0, 0, 200),
+                                              each.badge);
+                                draw->AddText(corner, ImGui::GetColorU32(Theme::Favorite()), each.badge);
+                            }
                             draw->PushClipRect(at, ImVec2(at.x + tile, at.y + lineHeight), true);
                             draw->AddText(at, ImGui::GetColorU32(each.dimmed ? ImGuiCol_TextDisabled : ImGuiCol_Text),
                                           each.name.c_str());
@@ -844,6 +877,30 @@ namespace IWXMVM::UI
         return text;
     }
 
+    // The animation library's pictures (UI::Thumbnails, "animations"): a strip of a few moments of each, held one
+    // after another on the selected actor in the view (Components::Props::SetAnimationPreview) in front of the camera
+    namespace
+    {
+        constexpr const char* ANIMATION_PICTURES = "animations";
+        constexpr int ANIMATION_FRAMES = 4;
+        struct AnimationPictures
+        {
+            std::vector<std::pair<std::string, float>> animations;  // with how long each is, in seconds
+            std::size_t index = 0, taken = 0;
+            int frame = 0, waited = 0;
+            bool active = false;
+        };
+        AnimationPictures animationPictures;
+        bool animationPicturesRequested = false, animationLibraryRequested = false;
+        void AimAtActor(const Types::Actor& actor, float distance);
+    }  // namespace
+
+    void RequestAnimationLibrary(bool takePictures)
+    {
+        animationLibraryRequested = true;
+        animationPicturesRequested = takePictures;
+    }
+
     AnimationBrowserState browserState;
     // the animation the browser was opened from (a clip's, a look's, a death's), whose kind it opens on:
     // empty for none
@@ -875,8 +932,8 @@ namespace IWXMVM::UI
         static bool browserPlaced = false;
         {
             const auto& style = ImGui::GetStyle();
-            const auto defaultSize = ImVec2(fontSize * (12 + 26 + 16) + style.ItemSpacing.x * 2 + style.WindowPadding.x * 2,
-                                            fontSize * 26 + ImGui::GetFrameHeightWithSpacing() + ImGui::GetFrameHeight() +
+            const auto defaultSize = ImVec2(fontSize * (12 + 46 + 14) + style.ItemSpacing.x * 2 + style.WindowPadding.x * 2,
+                                            fontSize * 34 +ImGui::GetFrameHeightWithSpacing() + ImGui::GetFrameHeight() +
                                                 style.WindowPadding.y * 2);
             ImGui::SetNextWindowSize(browserPlaced ? browserSize : defaultSize, ImGuiCond_Appearing);
             ImGui::SetNextWindowSizeConstraints(ImVec2(fontSize * 40, fontSize * 14), ImVec2(FLT_MAX, FLT_MAX));
@@ -926,7 +983,8 @@ namespace IWXMVM::UI
         const auto available = ImGui::GetContentRegionAvail();
         const auto height = std::max(fontSize * 8, available.y - ImGui::GetFrameHeightWithSpacing());
         const auto categoryWidth = fontSize * 12;
-        const auto previewWidth = fontSize * 16;
+        // (narrower where the animation plays on the actor in the view: only what it is, in words)
+        const auto previewWidth = fontSize * (Mod::GetGameInterface()->PlaysAnimationPreviews() ? 14 : 16);
         const auto listWidth =
             std::max(fontSize * 12, available.x - categoryWidth - previewWidth - ImGui::GetStyle().ItemSpacing.x * 2);
         const auto& categories = AnimationCatalogLogic::GetCategories();
@@ -1117,69 +1175,18 @@ namespace IWXMVM::UI
 
         hovered.clear();
         const Listed* highlightedListed = nullptr;
-        if (ImGui::BeginChild("##animationList",
-                              ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()), true) &&
-            ImGui::BeginTable("##animationTable", 3, ImGuiTableFlags_SizingFixedFit))
+        // a library of pictures: each animation's (a strip of moments of it, which play under the mouse) with its
+        // name under it; a right-click makes one a favourite
+        std::vector<const Listed*> tiles;
+        for (const auto& row : rows)
+            if (row.animation)
+                tiles.push_back(row.animation);
         {
-            ImGui::TableSetupColumn("##favorite", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("##duration", ImGuiTableColumnFlags_WidthFixed, fontSize * 4.5f);
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(rows.size()));
-            while (clipper.Step())
-            {
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-                {
-                    const auto& row = rows[i];
-                    ImGui::TableNextRow();
-                    if (!row.animation)
-                    {
-                        // one line as tall as the animations' (the clipper takes every row to be as tall as the
-                        // first), with a line after it
-                        ImGui::TableSetColumnIndex(1);
-                        ImGui::TextDisabled("%s", listed.headings[row.heading].c_str());
-                        const auto end = ImGui::GetItemRectMax();
-                        const auto y = (ImGui::GetItemRectMin().y + end.y) / 2;
-                        ImGui::GetWindowDrawList()->AddLine(ImVec2(end.x + fontSize * 0.5f, y),
-                                                            ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), y),
-                                                            ImGui::GetColorU32(ImGuiCol_Separator));
-                        continue;
-                    }
-                    const auto& animation = *row.animation;
+            const auto grid = PictureGrid(
+                "##animationList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()), tiles.size(),
+                std::floor(fontSize * 7.0f), ICON_FA_PERSON_RUNNING, [&](std::size_t index, bool over) {
+                    const auto& animation = *tiles[index];
                     const std::string name(animation.name);
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::PushID(name.c_str());
-                    const bool favorite = Components::Actors::IsFavoriteAnimation(name);
-                    ImGui::PushStyleColor(ImGuiCol_Text, favorite ? Theme::Favorite()
-                                                                  : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    if (ImGui::SmallButton(ICON_FA_STAR))
-                        Components::Actors::SetFavoriteAnimation(name, !favorite);
-                    ImGui::PopStyleColor();
-                    ImGui::TableSetColumnIndex(1);
-                    // one that loads from the animation pack as it is used: with the character picker's icon; one
-                    // neither the game nor the pack has, greyed too; one that doesn't fit (shown with the filter off),
-                    // marked
-                    const bool loadsWhenUsed = !inMemory(animation);
-                    const bool misfit = misfits(animation);
-                    if (!animation.loaded)
-                        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    else if (misfit)
-                        ImGui::PushStyleColor(ImGuiCol_Text, MisfitColor());
-                    if (ImGui::Selectable(std::format("{}{}{}##row", misfit ? ICON_FA_BAN " " : "", ShownName(name),
-                                                      loadsWhenUsed ? "  " ICON_FA_DOWNLOAD : "")
-                                              .c_str(),
-                                          highlighted == name, ImGuiSelectableFlags_AllowDoubleClick))
-                    {
-                        highlighted = name;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && animation.loaded)
-                        {
-                            choice = name;
-                            chosen = true;
-                        }
-                    }
-                    if (!animation.loaded || misfit)
-                        ImGui::PopStyleColor();
-                    ImGuiEx::Keyframeable::Record("browser." + name);
                     // dragged onto an actor's lane on the timeline, a clip of it there (see Timeline)
                     if (animation.loaded && ImGui::BeginDragDropSource())
                     {
@@ -1188,33 +1195,37 @@ namespace IWXMVM::UI
                         ImGui::TextDisabled("Drop it on an actor's lane on the timeline");
                         ImGui::EndDragDropSource();
                     }
-                    if (ImGui::IsItemHovered())
-                    {
-                        hovered = name;
-                        ImGui::BeginTooltip();
-                        ImGui::PushTextWrapPos(fontSize * 24);
-                        ImGui::TextUnformatted(name.c_str());
-                        ImGui::TextDisabled("%s", DescribeAnimation(animation, listed, &models).c_str());
-                        ImGui::PopTextWrapPos();
-                        ImGui::EndTooltip();
-                    }
-                    ImGui::TableSetColumnIndex(2);
-                    const auto duration = animation.entry ? animation.entry->Duration() : animation.loaded->duration;
-                    const bool loop = animation.entry ? animation.entry->loop : animation.loaded->loop;
-                    ImGui::TextDisabled("%.1f s%s", duration, loop ? " " ICON_FA_REPEAT : "");
-                    ImGui::PopID();
+                    const auto moment = over ? static_cast<int>(ImGui::GetTime() * 6.0) % ANIMATION_FRAMES : 1;
+                    GridTile tile{.name = ShownName(name),
+                                  .texture = Thumbnails::Get(ANIMATION_PICTURES, name),
+                                  .uv0 = ImVec2(static_cast<float>(moment) / ANIMATION_FRAMES, 0.0f),
+                                  .uv1 = ImVec2(static_cast<float>(moment + 1) / ANIMATION_FRAMES, 1.0f),
+                                  .selected = highlighted == name,
+                                  .dimmed = !animation.loaded || misfits(animation),
+                                  .badge = Components::Actors::IsFavoriteAnimation(name) ? ICON_FA_STAR : nullptr};
+                    if (over)
+                        tile.tip = name + "\n" + DescribeAnimation(animation, listed, &models) +
+                                   "\nRight-click: a favourite";
+                    return tile;
+                });
+            if (grid.hovered)
+            {
+                hovered = std::string(tiles[*grid.hovered]->name);
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+                    Components::Actors::SetFavoriteAnimation(hovered, !Components::Actors::IsFavoriteAnimation(hovered));
+            }
+            if (grid.clicked)
+            {
+                highlighted = std::string(tiles[*grid.clicked]->name);
+                if (grid.doubleClicked && tiles[*grid.clicked]->loaded)
+                {
+                    choice = highlighted;
+                    chosen = true;
                 }
             }
-            ImGui::EndTable();
             if (waiting)
                 ImGui::TextDisabled(ICON_FA_HOURGLASS_HALF "  Loading its models...");
-            else if (shown.empty())
-                ImGui::TextDisabled(fits && fitting && !loadedOnly && from.empty() && filter.empty() &&
-                                            category == "All"
-                                        ? "Nothing fits its models"
-                                        : "Nothing found");
         }
-        ImGui::EndChild();
         ImGui::EndGroup();
         for (const auto& animation : listed.animations)
             if (animation.name == highlighted)
@@ -1233,9 +1244,68 @@ namespace IWXMVM::UI
                     previewedListed = &animation;
         const auto infoHeight = ImGui::GetTextLineHeightWithSpacing() * 6;
         // (a game without previews of its own plays it on the selected actor in the view)
-        if (!previewed.empty())
+        // Its pictures: each animation shown here that can play on the actor, held at a few moments one after another
+        // with the free camera in front of the actor
+        if (ImGui::IsWindowAppearing())
+            animationPictures = {};
+        ImGui::BeginDisabled(animationPictures.active || tiles.empty());
+        bool take = ImGui::Button(ICON_FA_CAMERA "  Take pictures", ImVec2(previewWidth, 0));
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Plays each animation listed here on the selected actor, in front of the camera, and "
+                              "keeps pictures of it on this PC. Pause the demo first");
+        take |= std::exchange(animationPicturesRequested, false);
+        if (take && !animationPictures.active)
+        {
+            const auto selected = Components::Actors::GetSelected();
+            const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+            if (actor)
+            {
+                // (further off than for a character's picture: the body moves about)
+                AimAtActor(*actor, 125.0f);
+                animationPictures.active = true;
+                for (const auto* animation : tiles)
+                    if (animation->loaded && !misfits(*animation))
+                        animationPictures.animations.emplace_back(
+                            std::string(animation->name),
+                            animation->entry ? animation->entry->Duration() : animation->loaded->duration);
+            }
+        }
+        if (animationPictures.active)
+        {
+            auto& job = animationPictures;
+            if (job.index >= job.animations.size())
+            {
+                Toasts::Show(std::format("{} pictures taken", job.taken));
+                LOG_INFO("Animation library: {} pictures taken of {} animations", job.taken, job.animations.size());
+                job = {};
+            }
+            else
+            {
+                const auto& [name, duration] = job.animations[job.index];
+                Components::Props::SetAnimationPreview(
+                    name, std::max(duration, 0.0f) * (static_cast<float>(job.frame) + 0.5f) / ANIMATION_FRAMES);
+                // (the first moment waits for the animation to load and the pose before it to blend out)
+                if (++job.waited >= (job.frame == 0 ? 16 : 6))
+                {
+                    job.waited = 0;
+                    const bool done = Thumbnails::CaptureFrame(ANIMATION_PICTURES, name, job.frame, ANIMATION_FRAMES);
+                    if (!done || ++job.frame >= ANIMATION_FRAMES)
+                    {
+                        job.taken += done ? 1 : 0;
+                        job.frame = 0;
+                        ++job.index;
+                    }
+                }
+            }
+            ImGui::TextDisabled("%zu of %zu...", std::min(job.index + 1, job.animations.size()), job.animations.size());
+        }
+        // (a game without previews of its own plays it on the selected actor in the view)
+        else if (!previewed.empty())
             Components::Props::SetAnimationPreview(previewed);
-        DrawAnimationPreview(previewed, body, ImVec2(previewWidth, height - infoHeight - ImGui::GetStyle().ItemSpacing.y));
+        DrawAnimationPreview(previewed, body,
+                             ImVec2(previewWidth, height - infoHeight - ImGui::GetStyle().ItemSpacing.y -
+                                                      ImGui::GetFrameHeightWithSpacing() *
+                                                          (animationPictures.active ? 2.0f : 1.0f)));
         if (ImGui::BeginChild("##animationInfo", ImVec2(previewWidth, infoHeight), true))
         {
             ImGui::PushTextWrapPos(0.0f);
@@ -2606,12 +2676,12 @@ namespace IWXMVM::UI
         bool libraryRequested = false, picturesRequested = false;
 
         // the free camera in front of an actor, a little to its side, its whole body in the frame's middle
-        void AimAtActor(const Types::Actor& actor)
+        void AimAtActor(const Types::Actor& actor, float distance = 84.0f)
         {
             const auto placement = Components::Actors::EvaluatePlacement(actor, Components::Playback::GetActorTick());
             const auto angle = glm::radians(placement.yaw + 15.0f);
             const auto to = placement.position + glm::vec3(0.0f, 0.0f, 37.0f);
-            const auto from = to + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * 84.0f;
+            const auto from = to + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * distance;
             auto& cameras = Components::CameraManager::Get();
             cameras.SetActiveCamera(Components::Camera::Mode::Free);
             auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
@@ -3183,30 +3253,46 @@ namespace IWXMVM::UI
             ImGui::PushID(static_cast<int>(i));
             Label("Model");
             const auto removeWidth = ImGui::GetFrameHeight();
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - removeWidth - ImGui::GetStyle().ItemSpacing.x);
             const auto missing = !prop.model.empty() && !std::ranges::binary_search(catalog.props, prop.model);
-            if (ImGui::BeginCombo("##propModel",
-                                  prop.model.empty() ? "Choose a model"
-                                  : missing          ? (prop.model + " (not loaded)").c_str()
-                                                     : prop.model.c_str(),
-                                  ImGuiComboFlags_HeightLarge))
+            // its picture as a tile, which opens a library of the models' pictures (those the prop library took)
+            constexpr auto LIBRARY = "##propModelLibrary";
+            const auto fontSize = ImGui::GetFontSize();
+            bool open = PictureTile("##propModelTile",
+                                    prop.model.empty() ? nullptr : Thumbnails::Get(PROP_PICTURES, prop.model),
+                                    std::floor(fontSize * 3.2f), false, ICON_FA_CUBE);
+            ImGui::SetItemTooltip("The model. Click to open the prop library");
+            ImGui::SameLine();
+            ImGui::BeginGroup();
+            ImGui::TextUnformatted(prop.model.empty() ? "No model yet"
+                                   : missing          ? (prop.model + " (not loaded)").c_str()
+                                                      : prop.model.c_str());
+            open |= ImGui::Button(ICON_FA_IMAGES "  Prop library...");
+            ImGui::EndGroup();
+            if (open)
+                ImGui::OpenPopup(LIBRARY);
+            ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+            if (ImGui::BeginPopup(LIBRARY))
             {
-                FilterField("##propFilter", propFilter);
-                constexpr std::size_t MAX_LISTED = 400;
-                std::size_t listed = 0, found = 0;
+                FilterField("##propFilter", propFilter, fontSize * 16.0f);
+                ImGui::SameLine();
+                ImGui::TextDisabled("Their pictures are taken where a prop is added to the scene (Take pictures)");
+                std::vector<const std::string*> shown;
                 for (const auto& model : catalog.props)
+                    if (MatchesFilter(model, propFilter))
+                        shown.push_back(&model);
+                const auto grid =
+                    PictureGrid("##propModelGrid", ImVec2(fontSize * 46.0f, fontSize * 30.0f), shown.size(),
+                                std::floor(fontSize * 7.0f), ICON_FA_CUBE, [&](std::size_t index, bool) {
+                                    return GridTile{.name = *shown[index],
+                                                    .texture = Thumbnails::Get(PROP_PICTURES, *shown[index]),
+                                                    .selected = prop.model == *shown[index]};
+                                });
+                if (grid.clicked)
                 {
-                    if (!MatchesFilter(model, propFilter))
-                        continue;
-                    ++found;
-                    if (listed++ < MAX_LISTED && ImGui::Selectable(model.c_str(), prop.model == model))
-                        prop.model = model;
+                    prop.model = *shown[*grid.clicked];
+                    ImGui::CloseCurrentPopup();
                 }
-                if (found > MAX_LISTED)
-                    ImGui::TextDisabled("%zu more; search to find them", found - MAX_LISTED);
-                if (found == 0)
-                    ImGui::TextDisabled("Nothing found");
-                ImGui::EndCombo();
+                ImGui::EndPopup();
             }
             ImGui::SameLine();
             if (ImGui::Button(ICON_FA_TRASH "##propRemove", ImVec2(removeWidth, 0)))
@@ -3621,7 +3707,7 @@ namespace IWXMVM::UI
             actor = *Components::Actors::GetActor(actor.id);
             return;
         }
-        if (clicked == 1)
+        if (clicked == 1 || std::exchange(animationLibraryRequested, false))
         {
             browsed.clear();
             ImGui::OpenPopup(BROWSE_POPUP);
@@ -5244,22 +5330,27 @@ namespace IWXMVM::UI
             std::format("The {} has no gun", killstreak ? Components::KillstreakLogic::Get(*killstreak).name : "vehicle");
 
         // + Event: each kind by its name, added at the playhead
-        constexpr auto EVENT_POPUP = "##addEvent";
-        if (ImGui::Button(ICON_FA_PLUS " Event " ICON_FA_CARET_DOWN))
-            ImGui::OpenPopup(EVENT_POPUP);
-        ImGuiEx::Keyframeable::Record("actors.event.add");
-        ImGui::SetItemTooltip("Adds an event at the playhead");
-        if (ImGui::BeginPopup(EVENT_POPUP))
+        // (a tile of each kind, always in sight: a click adds one)
         {
-            const auto item = [&](const char* label, const char* record, const std::string& tip,
+            const auto tileSize = std::floor(ImGui::GetFontSize() * 3.7f);
+            const auto rowEnd = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            bool first = true;
+            const auto item = [&](const char* icon, const char* name, const char* record, const std::string& tip,
                                   std::optional<std::string> unavailable, Types::ActorEvent event) {
-                if (ImGui::MenuItem(label, nullptr, false, !unavailable))
-                    add(event);
+                // (beside the one before it while it fits the panel)
+                if (!std::exchange(first, false) &&
+                    ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + tileSize <= rowEnd)
+                    ImGui::SameLine();
+                ImGui::BeginDisabled(unavailable.has_value());
+                const bool pressed = IconTile(std::format("##addEvent{}", record).c_str(), icon, name, tileSize);
+                ImGui::EndDisabled();
                 ImGuiEx::Keyframeable::Record(std::string("actors.event.add.") + record);
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
-                    ImGui::SetTooltip("%s", unavailable ? unavailable->c_str() : tip.c_str());
+                    ImGui::SetTooltip("%s\nAdded at the playhead", unavailable ? unavailable->c_str() : tip.c_str());
+                if (pressed)
+                    add(event);
             };
-            item(ICON_FA_GUN " Fire", "fire",
+            item(ICON_FA_GUN, "Fire", "fire",
                  actor.mortar ? std::string("Shells fall on its points")
                  : killstreak ? std::string(Components::KillstreakLogic::DescribeFire(
                                     Components::KillstreakLogic::Get(*killstreak)))
@@ -5268,25 +5359,24 @@ namespace IWXMVM::UI
             // (the Mortar Team has no body: its Fire, Show and Hide alone)
             const auto bodiless =
                 actor.mortar ? std::optional<std::string>("The Mortar Team has no body") : std::nullopt;
-            item(ICON_FA_DROPLET " Hit", "hit", "Bleeds from a bone, and dies if you choose",
+            item(ICON_FA_DROPLET, "Hit", "hit", "Bleeds from a bone, and dies if you choose",
                  bodiless  ? bodiless
                  : vehicle ? std::optional<std::string>("A vehicle doesn't bleed: an Effect plays explosions on it")
                            : std::nullopt,
                  {.type = Types::ActorEventType::Hit});
-            item(ICON_FA_WAND_MAGIC_SPARKLES " Effect", "effect", "Plays an effect of the game on a bone", bodiless,
+            item(ICON_FA_WAND_MAGIC_SPARKLES, "Effect", "effect", "Plays an effect of the game on a bone", bodiless,
                  {.type = Types::ActorEventType::Effect, .tag = vehicle ? "tag_origin" : "j_spine4"});
-            item(ICON_FA_CROSSHAIRS " Look", "look",
+            item(ICON_FA_CROSSHAIRS, "Look", "look",
                  vehicle ? "Aims its guns at the camera, a point, an actor or a player"
                          : "Turns its head to the camera, a point, an actor or a player",
                  bodiless                  ? bodiless
                  : vehicle && guns.empty() ? std::optional(unarmed + " to aim")
                                            : std::nullopt,
                  {.type = Types::ActorEventType::Look});
-            item(ICON_FA_EYE " Show", "show", "Shows it from here; before its first Show it is hidden", std::nullopt,
+            item(ICON_FA_EYE, "Show", "show", "Shows it from here; before its first Show it is hidden", std::nullopt,
                  {.type = Types::ActorEventType::Show});
-            item(ICON_FA_EYE_SLASH " Hide", "hide", "Hides it from here", std::nullopt,
+            item(ICON_FA_EYE_SLASH, "Hide", "hide", "Hides it from here", std::nullopt,
                  {.type = Types::ActorEventType::Hide});
-            ImGui::EndPopup();
         }
 
         if (actor.events.empty())

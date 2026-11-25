@@ -276,6 +276,12 @@ namespace IWXMVM::IW4
             return Structures::GetClientConnection()->demoplaying != 0 && !Demo::IsActive();
         }
 
+        // (the animation under the mouse in the library plays on the selected actor: Props.cpp)
+        bool PlaysAnimationPreviews() final
+        {
+            return true;
+        }
+
         bool IsConsoleOpen() final
         {
             return (Structures::GetClientUIActive()->keyCatchers & Structures::KEYCATCH_CONSOLE) != 0;

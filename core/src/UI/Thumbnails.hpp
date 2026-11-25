@@ -13,6 +13,11 @@ namespace IWXMVM::UI::Thumbnails
     // in its middle, scaled down. Called while the editor's frame is built. False when it couldn't be taken.
     bool Capture(std::string_view kind, std::string_view id);
 
+    // A picture of several frames side by side (an animation's, showing its action): each call adds the game's frame
+    // as it is now at its place in the strip, from frame 0 on; the last one (frames - 1) saves it. Shown a frame at a
+    // time, by the part of the texture it is in. False when it couldn't be taken.
+    bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames);
+
     // the pictures held as textures, let go (the device was made again; they load from their files when asked for)
     void Release();
 }  // namespace IWXMVM::UI::Thumbnails

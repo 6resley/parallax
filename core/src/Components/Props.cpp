@@ -274,13 +274,21 @@ namespace IWXMVM::Components::Props
         std::mutex animationPreviewMutex;
         std::string animationPreview;
         std::uint64_t animationPreviewFrame = 0;
+        std::optional<float> animationPreviewSeconds;
     }  // namespace
 
-    void SetAnimationPreview(const std::string& animation)
+    void SetAnimationPreview(const std::string& animation, std::optional<float> seconds)
     {
         std::lock_guard lock(animationPreviewMutex);
         animationPreview = animation;
+        animationPreviewSeconds = seconds;
         animationPreviewFrame = frame;
+    }
+
+    std::optional<float> GetAnimationPreviewSeconds()
+    {
+        std::lock_guard lock(animationPreviewMutex);
+        return animationPreviewSeconds;
     }
 
     std::optional<std::string> GetAnimationPreview()

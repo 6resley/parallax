@@ -102,6 +102,78 @@ namespace IWXMVM::UI::Thumbnails
         return Get(kind, id) != nullptr;
     }
 
+    namespace
+    {
+        // the strip being put together (CaptureFrame), and what it is of
+        IDirect3DSurface9* strip = nullptr;
+        std::string stripKey;
+        int stripFrames = 0;
+
+        void DropStrip()
+        {
+            if (strip)
+                strip->Release();
+            strip = nullptr;
+            stripKey.clear();
+        }
+    }  // namespace
+
+    bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames)
+    {
+        if (Renderer::GetApi() != Types::GraphicsApi::D3D9 || frame < 0 || frame >= frames)
+            return false;
+        auto* device = D3D9::GetDevice();
+        if (!device)
+            return false;
+        IDirect3DSurface9* backBuffer = nullptr;
+        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+            return false;
+        D3DSURFACE_DESC description{};
+        backBuffer->GetDesc(&description);
+        const auto side = static_cast<LONG>(std::min(description.Width, description.Height));
+        const auto left = (static_cast<LONG>(description.Width) - side) / 2;
+        const auto top = (static_cast<LONG>(description.Height) - side) / 2;
+        const RECT source{left, top, left + side, top + side};
+
+        const auto key = Key(kind, id);
+        if (frame == 0 || stripKey != key || stripFrames != frames)
+        {
+            DropStrip();
+            if (frame == 0 && SUCCEEDED(device->CreateRenderTarget(SIZE * frames, SIZE, description.Format,
+                                                                   D3DMULTISAMPLE_NONE, 0, FALSE, &strip, nullptr)))
+            {
+                stripKey = key;
+                stripFrames = frames;
+            }
+        }
+        bool done = false;
+        if (strip)
+        {
+            const auto at = static_cast<LONG>(SIZE) * frame;
+            const RECT target{at, 0, at + static_cast<LONG>(SIZE), static_cast<LONG>(SIZE)};
+            done = SUCCEEDED(device->StretchRect(backBuffer, &source, strip, &target, D3DTEXF_LINEAR));
+            if (done && frame + 1 == frames)
+            {
+                const auto path = GetPath(kind, id);
+                std::error_code error;
+                std::filesystem::create_directories(path.parent_path(), error);
+                done = SUCCEEDED(D3DXSaveSurfaceToFileW(path.wstring().c_str(), D3DXIFF_JPG, strip, nullptr, nullptr));
+                if (done)
+                {
+                    CheckDevice();
+                    auto& entry = entries[key];
+                    if (entry.texture)
+                        retired.emplace_back(ImGui::GetFrameCount(), entry.texture);
+                    entry = {};
+                }
+            }
+            if (!done || frame + 1 == frames)
+                DropStrip();
+        }
+        backBuffer->Release();
+        return done;
+    }
+
     bool Capture(std::string_view kind, std::string_view id)
     {
         if (Renderer::GetApi() != Types::GraphicsApi::D3D9)
@@ -150,6 +222,7 @@ namespace IWXMVM::UI::Thumbnails
 
     void Release()
     {
+        DropStrip();
         Forget();
     }
 }  // namespace IWXMVM::UI::Thumbnails

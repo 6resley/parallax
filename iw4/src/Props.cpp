@@ -1926,9 +1926,45 @@ namespace IWXMVM::IW4::Props
                 const auto tick = Components::Playback::GetActorTick();
                 for (auto& [id, slot] : built)
                     slot.drawn = false;
+                // The animation library's preview: the animation under the mouse plays on the selected actor in
+                // place of its clips, by the clock (so it plays while the demo is paused), or is held at a moment for
+                // its picture. The actor itself isn't changed.
+                const auto previewed = Components::Props::GetAnimationPreview();
+                const auto selected = Components::Actors::GetSelected();
+                static std::string previewedLast;
+                static std::chrono::steady_clock::time_point previewedSince;
+                if (previewed.value_or(std::string()) != previewedLast)
+                {
+                    previewedLast = previewed.value_or(std::string());
+                    previewedSince = std::chrono::steady_clock::now();
+                }
                 for (const auto& actor : scene)
-                    if (IsPerson(actor) && !actor.hidden && Components::Actors::IsVisible(actor, tick))
+                {
+                    if (!IsPerson(actor) || actor.hidden)
+                        continue;
+                    if (previewed && selected && actor.id == *selected)
+                    {
+                        auto playing = actor;
+                        const auto held = Components::Props::GetAnimationPreviewSeconds();
+                        const auto seconds =
+                            held.value_or(std::chrono::duration<float>(std::chrono::steady_clock::now() - previewedSince)
+                                              .count());
+                        playing.clips = {Types::ActorClip{.id = 0x7FFFFFF0,
+                                                          .animation = *previewed,
+                                                          .start = tick,
+                                                          .length = 600000,
+                                                          .offset = seconds,
+                                                          .loop = !held.has_value(),
+                                                          .blendIn = 0,
+                                                          .moves = false,
+                                                          .notetrackShots = false,
+                                                          .notetrackSounds = false,
+                                                          .rootMotion = false}};
+                        Draw(playing, tick);
+                    }
+                    else if (Components::Actors::IsVisible(actor, tick))
                         Draw(actor, tick);
+                }
                 PlayEvents(tick);
 
                 // (an actor hidden for now keeps what was built for it; one that is gone doesn't)
@@ -2144,6 +2180,13 @@ namespace IWXMVM::IW4::Props
                 return;
             }
             // ("library" opens the selected actor's character library; "library pictures" takes its pictures too)
+            // ("moves" and "moves pictures": the animation library, likewise)
+            if (body.starts_with("moves"))
+            {
+                UI::RequestAnimationLibrary(body.ends_with("pictures"));
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
             // ("props" and "props pictures": the prop library, likewise)
             if (body.starts_with("props"))
             {
