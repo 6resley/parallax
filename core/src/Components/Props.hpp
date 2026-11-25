@@ -75,6 +75,8 @@ namespace IWXMVM::Components::Props
         bool portrait = false;
         // where it takes its light from, for one shown away from where the map is lit; none for where it is
         std::optional<glm::vec3> light;
+        // for its picture: how far off it is of how far its size says (less: nearer, for one that shows small)
+        float closer = 1.0f;
     };
     void SetPreview(const Preview& preview);
     // (any thread: what was asked for in the last two frames of the render thread's)

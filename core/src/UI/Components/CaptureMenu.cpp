@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "Renderer.hpp"
 #include "CaptureMenu.hpp"
 
@@ -159,7 +160,7 @@ namespace IWXMVM::UI
             {
                 ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
                 ImGui::SetNextItemWidth(fieldWidth - buttons);
-                ImGui::DragFloat("##captureDepthDistance", &captureSettings.depthDistance, 10.0f, 50.0f, 100000.0f,
+                ImGuiEx::DragFloat("##captureDepthDistance", &captureSettings.depthDistance, 10.0f, 50.0f, 100000.0f,
                                  "Fades out at %.0f units");
                 ImGui::SetItemTooltip("How far away the depth reaches black: drag, or double-click to type");
             }
@@ -293,10 +294,10 @@ namespace IWXMVM::UI
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetWindowWidth() * fieldLayoutPercentage);
         ImGui::SetNextItemWidth(halfWidth);
-        ImGui::DragInt("##startTickInput", (int32_t*)&captureSettings.startTick, 10, 0, captureSettings.endTick);
+        ImGuiEx::DragInt("##startTickInput", (int32_t*)&captureSettings.startTick, 10, 0, captureSettings.endTick);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(halfWidth);
-        ImGui::DragInt("##endTickInput", (int32_t*)&captureSettings.endTick, 10, captureSettings.startTick, endTick);
+        ImGuiEx::DragInt("##endTickInput", (int32_t*)&captureSettings.endTick, 10, captureSettings.startTick, endTick);
 
         ImGui::AlignTextToFramePadding();
         ImGui::Text("Output Format");

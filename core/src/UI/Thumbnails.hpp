@@ -24,6 +24,13 @@ namespace IWXMVM::UI::Thumbnails
     // the frame's edges while a demo plays)
     bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames, float part = 1.0f);
 
+    // What the game's frame looks like now, roughly: how bright each square of a grid over its middle square is (0 to
+    // 255, SAMPLE_GRID squares a side, row by row from the top). For the picture jobs to tell whether what they show
+    // is in sight, and lit. None when it couldn't be read.
+    constexpr int SAMPLE_GRID = 16;
+    using FrameSample = std::array<std::uint8_t, SAMPLE_GRID * SAMPLE_GRID>;
+    std::optional<FrameSample> Sample(float part = 1.0f);
+
     // the pictures held as textures, let go (the device was made again; they load from their files when asked for)
     void Release();
 }  // namespace IWXMVM::UI::Thumbnails

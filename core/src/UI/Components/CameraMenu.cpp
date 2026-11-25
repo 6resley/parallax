@@ -259,7 +259,7 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Row(
             "Offset", Types::KeyframeablePropertyType::BoneCameraOffset, offset,
             [](const char* id, Types::KeyframeValue& value) {
-                const bool changed = ImGui::DragFloat3(id, &value.vector3.x, 0.25f, -10000, 10000, "%.1f");
+                const bool changed = ImGuiEx::DragFloat3(id, &value.vector3.x, 0.25f, -10000, 10000, "%.1f");
                 ImGuiEx::Keyframeable::Record("camera.bone.offset");
                 ImGui::SetItemTooltip("Forward, left and up from the bone (from where it faces, with Turn with: "
                                       "Where it faces)");
@@ -271,7 +271,7 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Row(
             "Rotation", Types::KeyframeablePropertyType::BoneCameraRotation, rotation,
             [](const char* id, Types::KeyframeValue& value) {
-                const bool changed = ImGui::DragFloat3(id, &value.vector3.x, 0.5f, -180, 180, "%.1f");
+                const bool changed = ImGuiEx::DragFloat3(id, &value.vector3.x, 0.5f, -180, 180, "%.1f");
                 ImGuiEx::Keyframeable::Record("camera.bone.rotation");
                 ImGui::SetItemTooltip("Pitch, yaw and roll from the bone's own axes");
                 return changed;
@@ -282,7 +282,7 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Row(
             "Field of View", Types::KeyframeablePropertyType::BoneCameraFov, fov,
             [](const char* id, Types::KeyframeValue& value) {
-                const bool changed = ImGui::DragFloat(id, &value.floatingPoint, 0.5f, 1, 160, "%.0f",
+                const bool changed = ImGuiEx::DragFloat(id, &value.floatingPoint, 0.5f, 1, 160, "%.0f",
                                                       ImGuiSliderFlags_AlwaysClamp);
                 ImGuiEx::Keyframeable::Record("camera.bone.fov");
                 return changed;
@@ -349,7 +349,7 @@ namespace IWXMVM::UI
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetWindowWidth() * columnPercent);
         ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1.0f - columnPercent) - ImGui::GetStyle().WindowPadding.x);
-        ImGui::DragFloat(id, value, speed, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+        ImGuiEx::DragFloat(id, value, speed, min, max, format, ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit())
             Configuration::Get().Write(true);
     }
@@ -624,8 +624,8 @@ namespace IWXMVM::UI
             ImGui::SetCursorPosX(ImGui::GetWindowWidth() * columnPercent);
             ImGui::SetNextItemWidth(ImGui::GetWindowWidth() * (1.0f - columnPercent) -
                                     ImGui::GetStyle().WindowPadding.x);
-            const bool changed = count == 3 ? ImGui::DragFloat3(id, values, speed, 0.0f, 0.0f, "%.1f")
-                                            : ImGui::DragFloat(id, values, speed, 1.0f, 179.0f, "%.1f");
+            const bool changed = count == 3 ? ImGuiEx::DragFloat3(id, values, speed, 0.0f, 0.0f, "%.1f")
+                                            : ImGuiEx::DragFloat(id, values, speed, 1.0f, 179.0f, "%.1f");
             ImGuiEx::Keyframeable::Record(std::format("control.CampathCamera.{}", id + 2));
             if (changed)
                 ImGuiEx::Keyframeable::KeyValueHere(property, value, "the campath");

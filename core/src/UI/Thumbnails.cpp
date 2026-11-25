@@ -254,6 +254,70 @@ namespace IWXMVM::UI::Thumbnails
         return taken;
     }
 
+    std::optional<FrameSample> Sample(float part)
+    {
+        if (Renderer::GetApi() != Types::GraphicsApi::D3D9)
+            return std::nullopt;
+        auto* device = D3D9::GetDevice();
+        if (!device)
+            return std::nullopt;
+        IDirect3DSurface9* backBuffer = nullptr;
+        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+            return std::nullopt;
+        D3DSURFACE_DESC description{};
+        backBuffer->GetDesc(&description);
+        std::optional<FrameSample> sample;
+        // (four bytes a pixel, blue first: what the game's frame is)
+        if (description.Format == D3DFMT_X8R8G8B8 || description.Format == D3DFMT_A8R8G8B8)
+        {
+            const auto side = static_cast<LONG>(static_cast<float>(std::min(description.Width, description.Height)) *
+                                                std::clamp(part, 0.1f, 1.0f));
+            const auto left = (static_cast<LONG>(description.Width) - side) / 2;
+            const auto top = (static_cast<LONG>(description.Height) - side) / 2;
+            const RECT source{left, top, left + side, top + side};
+            // scaled down on the graphics card, read back small, and averaged a square of the grid at a time
+            constexpr UINT SMALL = 64, CELL = SMALL / SAMPLE_GRID;
+            IDirect3DSurface9* scaled = nullptr;
+            IDirect3DSurface9* read = nullptr;
+            if (SUCCEEDED(device->CreateRenderTarget(SMALL, SMALL, description.Format, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                                     &scaled, nullptr)) &&
+                SUCCEEDED(device->CreateOffscreenPlainSurface(SMALL, SMALL, description.Format, D3DPOOL_SYSTEMMEM, &read,
+                                                              nullptr)) &&
+                SUCCEEDED(device->StretchRect(backBuffer, &source, scaled, nullptr, D3DTEXF_LINEAR)) &&
+                SUCCEEDED(device->GetRenderTargetData(scaled, read)))
+            {
+                D3DLOCKED_RECT locked{};
+                if (SUCCEEDED(read->LockRect(&locked, nullptr, D3DLOCK_READONLY)))
+                {
+                    sample.emplace();
+                    for (UINT row = 0; row < SAMPLE_GRID; ++row)
+                        for (UINT column = 0; column < SAMPLE_GRID; ++column)
+                        {
+                            std::uint32_t sum = 0;
+                            for (UINT y = 0; y < CELL; ++y)
+                            {
+                                const auto* line = static_cast<const std::uint8_t*>(locked.pBits) +
+                                                   static_cast<std::size_t>(locked.Pitch) * (row * CELL + y);
+                                for (UINT x = 0; x < CELL; ++x)
+                                {
+                                    const auto* pixel = line + (column * CELL + x) * 4;
+                                    sum += (pixel[2] * 77u + pixel[1] * 151u + pixel[0] * 28u) >> 8;
+                                }
+                            }
+                            (*sample)[row * SAMPLE_GRID + column] = static_cast<std::uint8_t>(sum / (CELL * CELL));
+                        }
+                    read->UnlockRect();
+                }
+            }
+            if (read)
+                read->Release();
+            if (scaled)
+                scaled->Release();
+        }
+        backBuffer->Release();
+        return sample;
+    }
+
     void Release()
     {
         DropStrip();

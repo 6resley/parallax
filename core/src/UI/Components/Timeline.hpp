@@ -7,6 +7,9 @@ namespace IWXMVM::UI
     // Goes to a tick of the timeline; while scrubbing (a drag), rewinding only past the rewind dead zone (a rewind
     // replays the demo)
     void Seek(std::int64_t tick, bool scrubbing);
+    // An actor's rows under its clips (its Face, Keys and Path rows) folded away or shown again, as the arrow before
+    // its name on the timeline does
+    void ToggleActorRows(std::uint32_t actor);
 
     // The timeline under the view, in place of the old control bar and keyframe
     // editor: the transport (Freeze time, a frame back and forward, play, the time to type, the speed, loop the

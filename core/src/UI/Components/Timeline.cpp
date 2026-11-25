@@ -369,6 +369,8 @@ namespace IWXMVM::UI
         bool lookOpen = true;
         bool boneCameraOpen = true;
         std::set<Types::KeyframeablePropertyType> shownProperties;
+        // the actors whose rows under their clips (Face, Keys, Path) are folded away by the arrow before their name
+        std::set<std::uint32_t> foldedActors;
 
         // the graph area's height (once its splitter was dragged); how tall the tracks were last (the graph takes the
         // rest)
@@ -432,6 +434,12 @@ namespace IWXMVM::UI
         }
 
     }  // namespace
+
+    void ToggleActorRows(std::uint32_t actor)
+    {
+        if (!foldedActors.erase(actor))
+            foldedActors.insert(actor);
+    }
 
     void Seek(std::int64_t tick, bool scrubbing)
     {
@@ -2630,8 +2638,12 @@ namespace IWXMVM::UI
         using namespace ImGui;
         auto drawList = GetWindowDrawList();
         const auto& style = GetStyle();
-        const bool keyed = actor.movement == Types::ActorMovement::Keyframes;
-        const bool faced = HasFaceRow(actor);
+        // (its rows under the clips are folded away by the arrow before its name)
+        const bool open = !foldedActors.contains(actor.id);
+        const bool hasKeys = actor.movement == Types::ActorMovement::Keyframes;
+        const bool hasFace = HasFaceRow(actor);
+        const bool keyed = open && hasKeys;
+        const bool faced = open && hasFace;
         // (an actor going along a path: its bar under the rest)
         const auto timing = actor.movement == Types::ActorMovement::Path && actor.path.size() >= 2
                                 ? std::optional(Components::Actors::GetPathTiming(actor))
@@ -2639,7 +2651,8 @@ namespace IWXMVM::UI
         // (a walk a death cuts: the bar to where it dies, the rest not reached)
         const auto cut =
             timing && timing->start && !timing->arrival ? Components::Actors::GetCutAt(actor) : std::nullopt;
-        const bool pathed = timing && timing->start && (timing->arrival || cut);
+        const bool hasPath = timing && timing->start && (timing->arrival || cut);
+        const bool pathed = open && hasPath;
         const auto pathRow = std::floor(smallRow * 0.85f);
         const auto blockHeight =
             smallRow + rowHeight + (faced ? smallRow : 0.0f) + (keyed ? smallRow : 0.0f) + (pathed ? pathRow : 0.0f);
@@ -2652,6 +2665,23 @@ namespace IWXMVM::UI
         const auto labelSize = std::floor(GetFontSize() * 0.75f);
         if (docked)
             SetCursorScreenPos(ImVec2(headerX + labelSize + std::floor(GetFontSize() * 0.5f), y));
+        // An arrow before the name of one that has rows under its clips: down while they show, and a click folds
+        // them away or shows them again
+        const auto twirlAt = GetCursorScreenPos();
+        const auto twirlSize = std::floor(GetFontSize() * 1.1f);
+        if (hasKeys || hasFace || hasPath)
+        {
+            if (InvisibleButton("##twirl", ImVec2(twirlSize, GetTextLineHeight())))
+                ToggleActorRows(actor.id);
+            AddRow(std::format("actor {} twirl", actor.id));
+            SetItemTooltip(open ? "Folds its rows under the clips away" : "Shows its rows under the clips");
+            const auto scale = 0.7f;
+            RenderArrow(drawList,
+                        ImVec2(twirlAt.x + 1, twirlAt.y + (GetTextLineHeight() - GetFontSize() * scale) * 0.5f),
+                        GetColorU32(IsItemHovered() ? ImGuiCol_Text : ImGuiCol_TextDisabled),
+                        open ? ImGuiDir_Down : ImGuiDir_Right, scale);
+        }
+        SetCursorScreenPos(ImVec2(twirlAt.x + twirlSize, y));
         if (Selectable(std::format("{} {}##actor", GetRowIcon(actor), actor.name).c_str(),
                        Components::Actors::GetSelected() == actor.id, 0,
                        ImVec2(axis.x0 - 6 - GetCursorScreenPos().x, blockHeight)))
@@ -2692,6 +2722,19 @@ namespace IWXMVM::UI
         const auto keysRect = keyed ? AddLane(RowKind::ActorKeys, actor.id, faced ? faceRect.Max.y : clips.Max.y,
                                               smallRow, std::format("actor {} keys", actor.id), false)
                                     : ImRect();
+        // what each row under the clips is, by its name in small letters under the actor's
+        const auto nameRow = [&](const char* name, float top, float height) {
+            const auto size = GetFontSize() * 0.75f;
+            drawList->AddText(GetFont(), size,
+                              ImVec2(twirlAt.x + twirlSize + GetFontSize(), std::floor(top + (height - size) * 0.5f)),
+                              GetColorU32(ImGuiCol_TextDisabled), name);
+        };
+        if (faced)
+            nameRow("Face", faceRect.Min.y, faceRect.GetHeight());
+        if (keyed)
+            nameRow("Keys", keysRect.Min.y, keysRect.GetHeight());
+        if (pathed)
+            nameRow("Path", (keyed ? keysRect.Max.y : faced ? faceRect.Max.y : clips.Max.y), pathRow);
         drawList->PushClipRect(block.Min, block.Max, true);
         const auto mouse = GetMousePos();
 

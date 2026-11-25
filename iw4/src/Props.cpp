@@ -14,6 +14,7 @@
 #include "Utilities/HookManager.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Components/ActorsMenu.hpp"
+#include "UI/Components/Timeline.hpp"
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
@@ -604,7 +605,7 @@ namespace IWXMVM::IW4::Props
                                        glm::degrees(std::atan2(forward.y, forward.x)),
                                        glm::degrees(std::atan2(side.z, top.z)));
                 const auto offset = forward * middle.x + side * middle.y + top * middle.z;
-                const auto distance = std::max(size * 2.6f, 14.0f);
+                const auto distance = std::max(std::max(size * 2.6f, 14.0f) * preview->closer, 7.0f);
                 Draw(0, preview->model, preview->origin + ahead * distance - offset, angles, preview->light);
                 return;
             }
@@ -2201,10 +2202,11 @@ namespace IWXMVM::IW4::Props
                 return;
             }
             // ("library" opens the selected actor's character library; "library pictures" takes its pictures too)
-            // ("effects" and "effects pictures": the effect library, likewise)
+            // ("effects" and "effects pictures": the effect library, likewise; "effects pictures all" takes those again
+            // that have one)
             if (body.starts_with("effects"))
             {
-                UI::RequestEffectLibrary(body.ends_with("pictures"));
+                UI::RequestEffectLibrary(body.find("pictures") != std::string::npos, body.ends_with("all"));
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
@@ -2291,6 +2293,24 @@ namespace IWXMVM::IW4::Props
                 const auto id = Components::Actors::AddEvent(*selected, event);
                 Components::Actors::SelectEvent(id);
                 LOG_INFO("IW4 actors: add-actor.txt: {} (event {})", body, id);
+                return;
+            }
+            // ("keys" has the selected actor move by keys, for its Keys row on the timeline; "twirl" folds the
+            // selected actor's rows under its clips away, or shows them again)
+            if (body == "keys" || body == "twirl")
+            {
+                const auto selected = Components::Actors::GetSelected();
+                auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+                if (!actor)
+                    return;
+                if (body == "twirl")
+                    UI::ToggleActorRows(actor->id);
+                else
+                {
+                    actor->movement = Types::ActorMovement::Keyframes;
+                    Components::Actors::Update(*actor, false, "Test keys");
+                }
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
             if (body == "undo")

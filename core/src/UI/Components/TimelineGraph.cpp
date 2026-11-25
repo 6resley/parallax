@@ -1,4 +1,5 @@
 #include "StdInclude.hpp"
+#include "UI/ImGuiEx/ImGuiExtensions.hpp"
 #include "TimelineGraph.hpp"
 
 #include "UI/Theme.hpp"
@@ -563,7 +564,7 @@ namespace IWXMVM::UI::TimelineGraph
                     auto value = keyframeManager.Interpolate(property, tick);
                     auto edited = value.GetByIndex(curve.index);
                     const auto speed = static_cast<float>(std::max(values.ValuesPer(1.0f), 1e-4));
-                    if (ImGui::DragFloat("##value", &edited, speed, 0.0f, 0.0f, "%.2f"))
+                    if (ImGuiEx::DragFloat("##value", &edited, speed, 0.0f, 0.0f, "%.2f"))
                     {
                         value.SetByIndex(curve.index, ValueOf(curve.type, edited));
                         ImGuiEx::Keyframeable::KeyValueHere(property, value, name.c_str());
@@ -1077,7 +1078,7 @@ namespace IWXMVM::UI::TimelineGraph
                     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
                     if (ImGui::IsWindowAppearing())
                         ImGui::SetKeyboardFocusHere();
-                    if (ImGui::DragFloat("##value", &edited, static_cast<float>(std::max(values.ValuesPer(1.0f), 1e-4)),
+                    if (ImGuiEx::DragFloat("##value", &edited, static_cast<float>(std::max(values.ValuesPer(1.0f), 1e-4)),
                                          0.0f, 0.0f, "%.3f"))
                     {
                         if (!keyframeManager.IsKeyframeValueBeingModified(*key))
@@ -1510,7 +1511,7 @@ namespace IWXMVM::UI::TimelineGraph
 
         // its numbers, and what to do with it
         ImGui::SetNextItemWidth(box.GetWidth());
-        ImGui::DragFloat4("##easeNumbers", ease.data(), 0.005f, -1.0f, 2.0f, "%.2f");
+        ImGuiEx::DragFloat4("##easeNumbers", ease.data(), 0.005f, -1.0f, 2.0f, "%.2f");
         ImGui::SetItemTooltip("x1, y1, x2, y2 (as CSS's cubic-bezier)");
         const float half = (box.GetWidth() - style.ItemSpacing.x) / 2.0f;
         if (ImGui::Button(ICON_FA_ARROW_RIGHT_TO_BRACKET " From Selection", ImVec2(half, 0)))

@@ -676,7 +676,7 @@ namespace IWXMVM::UI
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - size.x - ImGui::GetStyle().ItemSpacing.x);
         float seconds = tick / 1000.0f;
-        if (ImGui::DragFloat("##time", &seconds, 0.01f, 0.0f, 86400.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragFloat("##time", &seconds, 0.01f, 0.0f, 86400.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
         {
             tick = static_cast<std::uint32_t>(std::lround(seconds * 1000.0f));
             changed = true;
@@ -1535,15 +1535,45 @@ namespace IWXMVM::UI
             double played = 0.0;
             bool active = false, wasPaused = false;
             glm::vec3 wasPosition{}, wasForward{};
+            // where the camera stood as they started, raised: they are played around it
+            glm::vec3 centre{};
+            // The ways the camera looks, of the twelve about it: those the sky is darkest in, away from the sun,
+            // found as the job starts (looked: how many were looked in so far; brightness: the sky's in each)
+            int looked = 0;
+            std::array<float, 12> brightness{};
+            std::vector<int> ways;
+            // the frame before the effect plays, how much of it the effect changed at most, and the tries at it: one
+            // that hardly shows is played again nearer, one that fills the frame farther
+            std::optional<Thumbnails::FrameSample> before;
+            float shows = 0.0f, scale = 1.0f;
+            int tries = 0;
+            // the game's HUD as it was: hidden meanwhile (its crosshair and scores aren't in the pictures)
+            std::optional<Types::HudInfo> hud;
         };
         EffectPictures effectPictures;
-        bool effectPicturesRequested = false, effectLibraryRequested = false;
+        constexpr int EFFECT_WAYS = 12;
+
+        float MeanOf(const Thumbnails::FrameSample& sample)
+        {
+            return std::accumulate(sample.begin(), sample.end(), 0.0f) / static_cast<float>(sample.size());
+        }
+
+        // how much of the frame differs between two samples of it, 0 to 1
+        float Changed(const Thumbnails::FrameSample& from, const Thumbnails::FrameSample& to)
+        {
+            int changed = 0;
+            for (std::size_t i = 0; i < from.size(); ++i)
+                changed += std::abs(static_cast<int>(from[i]) - static_cast<int>(to[i])) > 10 ? 1 : 0;
+            return static_cast<float>(changed) / static_cast<float>(from.size());
+        }
+        bool effectPicturesRequested = false, effectLibraryRequested = false, effectPicturesAnew = false;
     }  // namespace
 
-    void RequestEffectLibrary(bool takePictures)
+    void RequestEffectLibrary(bool takePictures, bool anew)
     {
         effectLibraryRequested = true;
         effectPicturesRequested = takePictures;
+        effectPicturesAnew = anew;
     }
 
     bool EffectBrowser(const char* popupId, const Catalog& catalog, std::string& choice, std::string& filter,
@@ -1702,10 +1732,13 @@ namespace IWXMVM::UI
             std::filesystem::create_directories(folder, error);
             if (std::ifstream playing(folder / "_playing.txt"); playing)
             {
-                std::string name;
+                // (with the game's process it was played in: found by the same one, the game didn't end on it, the
+                // demo did)
+                std::string name, process;
                 std::getline(playing, name);
+                std::getline(playing, process);
                 playing.close();
-                if (!name.empty())
+                if (!name.empty() && process != std::to_string(GetCurrentProcessId()))
                 {
                     std::ofstream(folder / "_skip.txt", std::ios::app) << name << "\n";
                     LOG_WARN("Effect library: the game ended while \"{}\" played for its picture; it is left out", name);
@@ -1718,7 +1751,7 @@ namespace IWXMVM::UI
                 for (std::string name; std::getline(skip, name);)
                     skipped.insert(name);
             }
-            const bool anew = ImGui::GetIO().KeyShift;
+            const bool anew = std::exchange(effectPicturesAnew, false) || ImGui::GetIO().KeyShift;
             for (const auto* name : shown)
             {
                 const auto info = catalog.effectInfo.find(*name);
@@ -1726,18 +1759,30 @@ namespace IWXMVM::UI
                     !skipped.contains(*name) && (anew || !Thumbnails::Exists(EFFECT_PICTURES, *name)))
                     effectPictures.names.push_back(*name);
             }
-            camera->GetPosition() = position + glm::vec3(0.0f, 0.0f, 250.0f);
+            // (well over the roofs: the places they are played from are some way about it)
+            effectPictures.centre = position + glm::vec3(0.0f, 0.0f, 600.0f);
+            camera->GetPosition() = effectPictures.centre;
             if (effectPictures.wasPaused)
                 Components::Playback::TogglePaused();
+            effectPictures.hud = Mod::GetGameInterface()->GetHudInfo();
         }
         if (effectPictures.active)
         {
             auto& job = effectPictures;
             auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+            // (each frame: the game brings its HUD back now and then)
+            if (job.hud)
+            {
+                auto hidden = *job.hud;
+                hidden.show2DElements = false;
+                Mod::GetGameInterface()->SetHudInfo(hidden);
+            }
             if (job.index >= job.names.size())
             {
                 Toasts::Show(std::format("{} pictures taken", job.taken));
                 LOG_INFO("Effect library: {} pictures taken of {} effects", job.taken, job.names.size());
+                if (job.hud)
+                    Mod::GetGameInterface()->SetHudInfo(*job.hud);
                 camera->GetPosition() = job.wasPosition;
                 camera->SetForwardVector(job.wasForward);
                 if (job.wasPaused && !Components::Playback::IsPaused())
@@ -1746,37 +1791,91 @@ namespace IWXMVM::UI
                 std::filesystem::remove(Thumbnails::GetFolder(EFFECT_PICTURES) / "_playing.txt", error);
                 job = {};
             }
+            else if (job.looked < EFFECT_WAYS)
+            {
+                // first the sky each way, to keep to the ways it is darkest: an effect shows badly against the sun
+                const auto turn = glm::radians(static_cast<float>(job.looked) * 360.0f / EFFECT_WAYS);
+                camera->GetPosition() = job.centre;
+                camera->SetForwardVector(glm::normalize(glm::vec3(std::cos(turn), std::sin(turn), 0.8f)));
+                if (++job.waited >= 4)
+                {
+                    const auto sample = Thumbnails::Sample(0.78f);
+                    job.brightness[job.looked] = sample ? MeanOf(*sample) : 0.0f;
+                    job.waited = 0;
+                    if (++job.looked == EFFECT_WAYS)
+                    {
+                        std::array<int, EFFECT_WAYS> order{};
+                        std::iota(order.begin(), order.end(), 0);
+                        std::ranges::stable_sort(order, {}, [&](int way) { return job.brightness[way]; });
+                        job.ways.assign(order.begin(), order.begin() + EFFECT_WAYS / 2);
+                        std::ranges::sort(job.ways);
+                        std::string ways;
+                        for (const auto way : job.ways)
+                            ways += std::format("{} ", way);
+                        LOG_INFO("Effect library: the sky is darkest these twelfths of a turn round: {}(brightness "
+                                 "{:.0f} to {:.0f})",
+                                 ways, job.brightness[order.front()], job.brightness[order.back()]);
+                    }
+                }
+            }
             else
             {
                 const auto& name = job.names[job.index];
-                // (small ones from near, large ones from far, by the folder they are in)
-                const auto distance = name.starts_with("muzzleflashes/") || name.starts_with("impacts/") ||
-                                              name.starts_with("shellejects/")
-                                          ? 70.0f
-                                      : name.starts_with("explosions/") || name.starts_with("smoke/") ||
-                                              name.starts_with("fire/")
-                                          ? 420.0f
-                                          : 200.0f;
-                const auto turn = glm::radians(static_cast<float>(job.index % 12) * 30.0f);
-                const auto forward = glm::normalize(glm::vec3(std::cos(turn), std::sin(turn), 0.8f));
+                // (small ones from near, large ones from far, by the folder they are in; nearer or farther again when
+                // one hardly showed, or filled the frame)
+                const auto distance = (name.starts_with("muzzleflashes/") || name.starts_with("impacts/") ||
+                                               name.starts_with("shellejects/")
+                                           ? 70.0f
+                                       : name.starts_with("explosions/") || name.starts_with("smoke/") ||
+                                               name.starts_with("fire/")
+                                           ? 420.0f
+                                           : 200.0f) *
+                                      job.scale;
+                // Each from another place about where the camera stood, looking outwards: the smoke of those before
+                // isn't in its picture
+                const auto place = job.index % (job.ways.size() * 2);
+                const auto turn =
+                    glm::radians(static_cast<float>(job.ways[place % job.ways.size()]) * 360.0f / EFFECT_WAYS);
+                const glm::vec3 outwards(std::cos(turn), std::sin(turn), 0.0f);
+                const auto forward = glm::normalize(outwards + glm::vec3(0.0f, 0.0f, 0.8f));
+                camera->GetPosition() = job.centre + outwards * (place < job.ways.size() ? 350.0f : 700.0f);
                 camera->SetForwardVector(forward);
                 ++job.waited;
                 // (the camera has turned for a few frames, then it plays)
-                if (job.waited == 4)
+                if (job.waited == 5)
                 {
-                    std::ofstream(Thumbnails::GetFolder(EFFECT_PICTURES) / "_playing.txt", std::ios::trunc) << name;
+                    job.before = Thumbnails::Sample(0.78f);
+                    job.shows = 0.0f;
+                    std::ofstream(Thumbnails::GetFolder(EFFECT_PICTURES) / "_playing.txt", std::ios::trunc)
+                        << name << "\n"
+                        << GetCurrentProcessId();
                     Components::Props::RequestEffectShot({name, camera->GetPosition() + forward * distance});
                     job.played = ImGui::GetTime();
                 }
                 constexpr std::array MOMENTS{0.06, 0.2, 0.45, 0.8};
-                if (job.waited > 4 && ImGui::GetTime() - job.played >= MOMENTS[job.frame])
+                if (job.waited > 5 && ImGui::GetTime() - job.played >= MOMENTS[job.frame])
                 {
+                    if (const auto now = Thumbnails::Sample(0.78f); now && job.before)
+                        job.shows = std::max(job.shows, Changed(*job.before, *now));
                     const bool done = Thumbnails::CaptureFrame(EFFECT_PICTURES, name, job.frame, EFFECT_FRAMES, 0.78f);
                     if (!done || ++job.frame >= EFFECT_FRAMES)
                     {
-                        job.taken += done ? 1 : 0;
+                        // (again nearer or farther, twice at most; one that showed nothing even near keeps its last)
+                        const bool faint = job.shows < 0.04f, filling = job.shows > 0.9f;
+                        if (done && job.before && job.tries < 2 && (faint || filling) &&
+                            !(faint && job.scale > 1.0f) && !(filling && job.scale < 1.0f))
+                        {
+                            ++job.tries;
+                            job.scale *= faint ? 0.4f : 2.2f;
+                        }
+                        else
+                        {
+                            job.taken += done ? 1 : 0;
+                            job.tries = 0;
+                            job.scale = 1.0f;
+                            ++job.index;
+                        }
                         job.frame = job.waited = 0;
-                        ++job.index;
                     }
                 }
             }
@@ -1812,8 +1911,19 @@ namespace IWXMVM::UI
             int frames = 0;
             bool active = false;
             glm::vec3 light{}, wasPosition{}, wasForward{};
+            // First the way to look: three of the models shown each of twelve ways about, and the way kept that
+            // they are brightest in, the sun behind the camera (probe: how many were shown so far)
+            int probe = 0;
+            std::array<float, 12> brightness{};
+            // Then the sky alone, to tell how much of the frame a model takes: one that shows small is brought
+            // nearer, one that reaches the frame's edge taken farther, twice at most (fits)
+            std::optional<Thumbnails::FrameSample> sky;
+            bool skySeen = false;
+            float closer = 1.0f;
+            int fits = 0;
         };
         PropPictures propPictures;
+        constexpr int PROP_WAYS = 12, PROP_PROBES = 3;
         bool propPicturesRequested = false, propLibraryRequested = false;
     }  // namespace
 
@@ -1937,18 +2047,96 @@ namespace IWXMVM::UI
                 camera->SetForwardVector(propPictures.wasForward);
                 propPictures = {};
             }
+            else if (propPictures.probe < PROP_WAYS * PROP_PROBES)
+            {
+                auto& job = propPictures;
+                const auto way = job.probe % PROP_WAYS;
+                const auto& name = job.names[(job.names.size() - 1) * (job.probe / PROP_WAYS) / (PROP_PROBES - 1)];
+                const auto look = [](int towards) {
+                    const auto turn = glm::radians(static_cast<float>(towards) * 360.0f / PROP_WAYS);
+                    return glm::normalize(glm::vec3(std::cos(turn), std::sin(turn), 0.85f));
+                };
+                const auto forward = look(way);
+                camera->SetForwardVector(forward);
+                Components::Props::SetPreview({name, camera->GetPosition(), forward,
+                                               glm::degrees(std::atan2(forward.y, forward.x)) + 215.0f, true,
+                                               job.light});
+                if (++job.frames >= 6)
+                {
+                    // (the middle of the frame, where the model is)
+                    if (const auto sample = Thumbnails::Sample(0.3f))
+                        job.brightness[way] += MeanOf(*sample);
+                    job.frames = 0;
+                    if (++job.probe == PROP_WAYS * PROP_PROBES)
+                    {
+                        const auto best =
+                            static_cast<int>(std::ranges::max_element(job.brightness) - job.brightness.begin());
+                        camera->SetForwardVector(look(best));
+                        LOG_INFO("Prop library: the models are brightest {} twelfths of a turn round ({:.0f}, against "
+                                 "{:.0f} at the darkest)",
+                                 best, job.brightness[best] / PROP_PROBES,
+                                 *std::ranges::min_element(job.brightness) / PROP_PROBES);
+                    }
+                }
+            }
+            else if (!propPictures.skySeen)
+            {
+                // (no model for a few frames: the last one shown has left the frame)
+                if (++propPictures.frames >= 8)
+                {
+                    propPictures.sky = Thumbnails::Sample();
+                    propPictures.skySeen = true;
+                    propPictures.frames = 0;
+                }
+            }
             else
             {
-                const auto& name = propPictures.names[propPictures.index];
+                auto& job = propPictures;
+                const auto& name = job.names[job.index];
                 const auto forward = camera->GetForwardVector();
                 const auto yaw = glm::degrees(std::atan2(forward.y, forward.x));
-                Components::Props::SetPreview({name, camera->GetPosition(), forward, yaw + 215.0f, true,
-                                               propPictures.light});
-                if (++propPictures.frames >= 10)
+                Components::Props::SetPreview({name, camera->GetPosition(), forward, yaw + 215.0f, true, job.light,
+                                               job.closer});
+                if (++job.frames >= 8)
                 {
-                    propPictures.taken += Thumbnails::Capture(PROP_PICTURES, name) ? 1 : 0;
-                    ++propPictures.index;
-                    propPictures.frames = 0;
+                    // how far across the frame it reaches, by the squares that aren't the sky's
+                    std::optional<float> refit;
+                    if (const auto now = job.sky && job.fits < 2 ? Thumbnails::Sample() : std::nullopt)
+                    {
+                        constexpr int GRID = Thumbnails::SAMPLE_GRID;
+                        int left = GRID, right = -1, top = GRID, bottom = -1;
+                        for (int row = 0; row < GRID; ++row)
+                            for (int column = 0; column < GRID; ++column)
+                            {
+                                const auto at = static_cast<std::size_t>(row * GRID + column);
+                                if (std::abs(static_cast<int>((*now)[at]) - static_cast<int>((*job.sky)[at])) <= 12)
+                                    continue;
+                                left = std::min(left, column), right = std::max(right, column);
+                                top = std::min(top, row), bottom = std::max(bottom, row);
+                            }
+                        const auto reach = right < 0 ? 0.0f
+                                                     : static_cast<float>(std::max(right - left, bottom - top) + 1) /
+                                                           static_cast<float>(GRID);
+                        if (right < 0)
+                            refit = 0.3f;
+                        else if (left == 0 || top == 0 || right == GRID - 1 || bottom == GRID - 1)
+                            refit = job.closer < 1.0f ? std::nullopt : std::optional(1.35f);
+                        else if (reach < 0.62f)
+                            refit = job.closer > 1.0f ? std::nullopt : std::optional(std::max(reach / 0.8f, 0.2f));
+                    }
+                    if (refit)
+                    {
+                        job.closer *= *refit;
+                        ++job.fits;
+                    }
+                    else
+                    {
+                        job.taken += Thumbnails::Capture(PROP_PICTURES, name) ? 1 : 0;
+                        ++job.index;
+                        job.closer = 1.0f;
+                        job.fits = 0;
+                    }
+                    job.frames = 0;
                 }
             }
         }
@@ -3301,22 +3489,22 @@ namespace IWXMVM::UI
         Label("Actors");
         auto count = static_cast<int>(formation.count);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragInt("##groupCount", &count, 0.1f, 2, 32, "%d in all", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragInt("##groupCount", &count, 0.1f, 2, 32, "%d in all", ImGuiSliderFlags_AlwaysClamp))
             formation.count = static_cast<std::uint32_t>(count);
         Label("Per row");
         auto columns = static_cast<int>(formation.columns);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragInt("##groupColumns", &columns, 0.1f, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragInt("##groupColumns", &columns, 0.1f, 1, 16, "%d", ImGuiSliderFlags_AlwaysClamp))
             formation.columns = static_cast<std::uint32_t>(columns);
         Label("Spacing");
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::DragFloat2("##groupSpacing", &formation.spacing.x, 0.5f, 8.0f, 500.0f, "%.0f",
+        ImGuiEx::DragFloat2("##groupSpacing", &formation.spacing.x, 0.5f, 8.0f, 500.0f, "%.0f",
                           ImGuiSliderFlags_AlwaysClamp);
         ImGui::SetItemTooltip("Between the actors of a row, and between rows; the rows go to its right and behind it");
         Label("Stagger");
         float stagger = formation.stagger / 1000.0f;
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragFloat("##groupStagger", &stagger, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragFloat("##groupStagger", &stagger, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
             formation.stagger = static_cast<std::uint32_t>(stagger * 1000.0f);
         ImGui::SetItemTooltip("How much later each copy's clips, events and keys are than the one before's");
         if (ImGui::Button(ICON_FA_PEOPLE_GROUP " Create group", ImVec2(-FLT_MIN, 0)))
@@ -3430,11 +3618,11 @@ namespace IWXMVM::UI
             TagCombo("##propTag", prop.tag);
             Label("Offset");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat3("##propOffset", &prop.offset.x, 0.1f, 0.0f, 0.0f, "%.1f");
+            ImGuiEx::DragFloat3("##propOffset", &prop.offset.x, 0.1f, 0.0f, 0.0f, "%.1f");
             ImGui::SetItemTooltip("From the bone, along its axes");
             Label("Rotation");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat3("##propAngles", &prop.angles.x, 0.5f, 0.0f, 0.0f, "%.0f deg");
+            ImGuiEx::DragFloat3("##propAngles", &prop.angles.x, 0.5f, 0.0f, 0.0f, "%.0f deg");
             ImGui::SetItemTooltip("Pitch, yaw and roll from the bone");
             ImGui::PopID();
             if (i + 1 < actor.props.size())
@@ -3588,7 +3776,7 @@ namespace IWXMVM::UI
 
         Label("Rotation");
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragFloat3("##poseAngles", &angles.x, 0.5f, -360.0f, 360.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragFloat3("##poseAngles", &angles.x, 0.5f, -360.0f, 360.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp))
             set(animate);
         ImGuiEx::Keyframeable::Record("actors.pose.angles");
         ImGui::SetItemTooltip("Drag each number left or right to turn the bone about one of its three axes. Which way "
@@ -4151,7 +4339,7 @@ namespace IWXMVM::UI
             ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Loop").x;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - onceWidth - loopWidth -
                                 ImGui::GetStyle().ItemSpacing.x * 2);
-        if (ImGui::DragFloat("##clipLength", &length, 0.05f, 0.05f, 3600.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragFloat("##clipLength", &length, 0.05f, 0.05f, 3600.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
             clip->length = std::max(1u, static_cast<std::uint32_t>(length * 1000.0f));
         ImGui::SameLine();
         ImGui::BeginDisabled(!animation || clip->speed <= 0.0f);
@@ -4185,7 +4373,7 @@ namespace IWXMVM::UI
             const auto joinWidth = distance ? ImGui::CalcTextSize(join).x + style.ItemSpacing.x : 0.0f;
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - autoWidth - joinWidth - style.ItemSpacing.x);
             float blendIn = clip->blendIn / 1000.0f;
-            if (ImGui::DragFloat("##clipBlendIn", &blendIn, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+            if (ImGuiEx::DragFloat("##clipBlendIn", &blendIn, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
                 clip->blendIn = static_cast<std::uint32_t>(blendIn * 1000.0f);
             ImGuiEx::Keyframeable::Record("actors.clip.blend");
             ImGui::SetItemTooltip("How long it takes over from the clip before it; Auto works it out from their poses");
@@ -4307,7 +4495,7 @@ namespace IWXMVM::UI
 
             Label("Offset");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##clipOffset", &clip->offset, 0.01f, 0.0f, animation ? animation->duration : 600.0f,
+            ImGuiEx::DragFloat("##clipOffset", &clip->offset, 0.01f, 0.0f, animation ? animation->duration : 600.0f,
                              "%.2f s", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SetItemTooltip("Where in the animation the clip starts");
 
@@ -4387,7 +4575,7 @@ namespace IWXMVM::UI
         float length = clip.length / 1000.0f;
         const auto onePlayWidth = ImGui::CalcTextSize("Once").x + ImGui::GetStyle().FramePadding.x * 2;
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - onePlayWidth - ImGui::GetStyle().ItemSpacing.x);
-        if (ImGui::DragFloat("##faceClipLength", &length, 0.05f, 0.05f, 3600.0f, "%.2f s",
+        if (ImGuiEx::DragFloat("##faceClipLength", &length, 0.05f, 0.05f, 3600.0f, "%.2f s",
                              ImGuiSliderFlags_AlwaysClamp))
             clip.length = std::max(1u, static_cast<std::uint32_t>(length * 1000.0f));
         ImGui::SameLine();
@@ -4404,7 +4592,7 @@ namespace IWXMVM::UI
         Label("Blend");
         float blendIn = clip.blendIn / 1000.0f;
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragFloat("##faceClipBlendIn", &blendIn, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+        if (ImGuiEx::DragFloat("##faceClipBlendIn", &blendIn, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
             clip.blendIn = static_cast<std::uint32_t>(blendIn * 1000.0f);
         ImGuiEx::Keyframeable::Record("actors.faceclip.blend");
         ImGui::SetItemTooltip("How long it takes over from the face before it");
@@ -4423,7 +4611,7 @@ namespace IWXMVM::UI
                                 {.resetValue = 1.0f, .flags = ImGuiSliderFlags_AlwaysClamp});
             Label("Offset");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat("##faceClipOffset", &clip.offset, 0.01f, 0.0f, animation ? animation->duration : 600.0f,
+            ImGuiEx::DragFloat("##faceClipOffset", &clip.offset, 0.01f, 0.0f, animation ? animation->duration : 600.0f,
                              "%.2f s", ImGuiSliderFlags_AlwaysClamp);
             ImGui::SetItemTooltip("Where in the animation the clip starts");
         }
@@ -4597,7 +4785,7 @@ namespace IWXMVM::UI
         ImGui::BeginDisabled(!ownSpeed);
         ImGui::SetNextItemWidth(-FLT_MIN);
         float speed = ownSpeed ? clip.walkSpeed : walk.speed;
-        if (ImGui::DragFloat("##clipWalkSpeed", &speed, 1.0f, 1.0f, 1000.0f, "%.0f units/s",
+        if (ImGuiEx::DragFloat("##clipWalkSpeed", &speed, 1.0f, 1.0f, 1000.0f, "%.0f units/s",
                              ImGuiSliderFlags_AlwaysClamp) &&
             ownSpeed)
             clip.walkSpeed = speed;
@@ -5599,7 +5787,7 @@ namespace IWXMVM::UI
             Label("Shots");
             auto shots = static_cast<int>(event->shots);
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::DragInt("##eventShots", &shots, 0.2f, 1, 500, "%d", ImGuiSliderFlags_AlwaysClamp))
+            if (ImGuiEx::DragInt("##eventShots", &shots, 0.2f, 1, 500, "%d", ImGuiSliderFlags_AlwaysClamp))
                 event->shots = static_cast<std::uint32_t>(shots);
             if (actor.mortar)
                 ImGui::SetItemTooltip("Shells on each point");
@@ -5632,7 +5820,7 @@ namespace IWXMVM::UI
                 Label("Interval");
                 auto interval = static_cast<int>(event->interval);
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::DragInt("##eventInterval", &interval, 1.0f, 30, 5000, "%d ms", ImGuiSliderFlags_AlwaysClamp))
+                if (ImGuiEx::DragInt("##eventInterval", &interval, 1.0f, 30, 5000, "%d ms", ImGuiSliderFlags_AlwaysClamp))
                     event->interval = static_cast<std::uint32_t>(interval);
                 ImGuiEx::Keyframeable::Record("actors.event.every");
                 ImGui::SetItemTooltip("The time between shots; an AK-47 fires every 80 ms");
@@ -5665,7 +5853,7 @@ namespace IWXMVM::UI
                 Label("Turn time");
                 float turn = event->lookTurn / 1000.0f;
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::DragFloat("##lookTurn", &turn, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+                if (ImGuiEx::DragFloat("##lookTurn", &turn, 0.01f, 0.0f, 5.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
                     event->lookTurn = static_cast<std::uint32_t>(turn * 1000.0f);
                 ImGui::SetItemTooltip("How long the head takes to turn there from what it looked at before");
                 break;
@@ -5758,7 +5946,7 @@ namespace IWXMVM::UI
                 Label("Point");
                 const auto buttonWidth = ImGui::GetFrameHeight();
                 ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x);
-                ImGui::DragFloat3("##lookPoint", &look.lookPoint.x, 1.0f, 0.0f, 0.0f, "%.0f");
+                ImGuiEx::DragFloat3("##lookPoint", &look.lookPoint.x, 1.0f, 0.0f, 0.0f, "%.0f");
                 ImGui::SameLine();
                 if (ImGui::Button(ICON_FA_VIDEO "##lookPointCamera", ImVec2(buttonWidth, 0)))
                     look.lookPoint = Components::CameraManager::Get().GetActiveCamera()->GetPosition();
@@ -6011,10 +6199,10 @@ namespace IWXMVM::UI
             bool placementChanged = false;
             Label("Here at");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            placementChanged |= ImGui::DragFloat3("##actorPosition", &placement.position.x, 1.0f, 0.0f, 0.0f, "%.1f");
+            placementChanged |= ImGuiEx::DragFloat3("##actorPosition", &placement.position.x, 1.0f, 0.0f, 0.0f, "%.1f");
             Label("Facing");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            placementChanged |= ImGui::DragFloat("##actorYaw", &placement.yaw, 1.0f, 0.0f, 0.0f, "%.1f deg");
+            placementChanged |= ImGuiEx::DragFloat("##actorYaw", &placement.yaw, 1.0f, 0.0f, 0.0f, "%.1f deg");
             if (placementChanged)
                 Components::Actors::ApplyPlacement(actor, tick, placement.position,
                                                    std::remainder(placement.yaw, 360.0f));
@@ -6074,7 +6262,7 @@ namespace IWXMVM::UI
                     Label("");
                     ImGui::SetNextItemWidth(-FLT_MIN);
                     float yaw = actor.yaw;
-                    if (ImGui::DragFloat("##actorPathYaw", &yaw, 1.0f, 0.0f, 0.0f, "%.1f deg"))
+                    if (ImGuiEx::DragFloat("##actorPathYaw", &yaw, 1.0f, 0.0f, 0.0f, "%.1f deg"))
                         actor.yaw = std::remainder(yaw, 360.0f);
                 }
             }
@@ -6084,7 +6272,7 @@ namespace IWXMVM::UI
                 Label("Facing");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 float yaw = actor.yaw;
-                if (ImGui::DragFloat("##actorPointYaw", &yaw, 1.0f, 0.0f, 0.0f, "%.1f deg"))
+                if (ImGuiEx::DragFloat("##actorPointYaw", &yaw, 1.0f, 0.0f, 0.0f, "%.1f deg"))
                     actor.yaw = std::remainder(yaw, 360.0f);
                 ImGui::SetItemTooltip("Which way it faces until it has a path to follow (or use the gizmo's Rotate)");
             }
@@ -6095,7 +6283,7 @@ namespace IWXMVM::UI
                 Label("Turn path");
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 float value = turned;
-                if (ImGui::DragFloat("##actorTurnPath", &value, 0.5f, -360.0f, 360.0f, "%.1f deg"))
+                if (ImGuiEx::DragFloat("##actorTurnPath", &value, 0.5f, -360.0f, 360.0f, "%.1f deg"))
                 {
                     const auto pivot = glm::vec2(Components::Actors::EvaluatePlacement(actor, tick).position);
                     ActorLogic::TurnPath(actor, pivot, value - turned);
@@ -6119,10 +6307,10 @@ namespace IWXMVM::UI
             bool placementChanged = false;
             Label("Position");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            placementChanged |= ImGui::DragFloat3("##actorPosition", &placement.position.x, 1.0f, 0.0f, 0.0f, "%.1f");
+            placementChanged |= ImGuiEx::DragFloat3("##actorPosition", &placement.position.x, 1.0f, 0.0f, 0.0f, "%.1f");
             Label("Facing");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            placementChanged |= ImGui::DragFloat("##actorYaw", &placement.yaw, 1.0f, 0.0f, 0.0f, "%.1f deg");
+            placementChanged |= ImGuiEx::DragFloat("##actorYaw", &placement.yaw, 1.0f, 0.0f, 0.0f, "%.1f deg");
             if (placementChanged)
                 Components::Actors::ApplyPlacement(actor, tick, placement.position,
                                                    std::remainder(placement.yaw, 360.0f));
@@ -6264,7 +6452,7 @@ namespace IWXMVM::UI
             Label("Point");
             const auto lookWidth = ImGui::GetFrameHeight();
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - lookWidth - ImGui::GetStyle().ItemSpacing.x);
-            ImGui::DragFloat3("##actorPoint", &actor.path[*selectedPoint].x, 1.0f, 0.0f, 0.0f, "%.1f");
+            ImGuiEx::DragFloat3("##actorPoint", &actor.path[*selectedPoint].x, 1.0f, 0.0f, 0.0f, "%.1f");
             ImGui::SameLine();
             if (ImGui::Button(ICON_FA_LOCATION_CROSSHAIRS "##actorPointLook", ImVec2(lookWidth, 0)))
             {
@@ -6785,7 +6973,7 @@ namespace IWXMVM::UI
             const auto joinWidth = distance ? ImGui::CalcTextSize(join).x + style.ItemSpacing.x : 0.0f;
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - autoWidth - joinWidth - style.ItemSpacing.x);
             float seconds = blend / 1000.0f;
-            if (ImGui::DragFloat("##pieceBlend", &seconds, 0.01f, 0.05f, 1.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+            if (ImGuiEx::DragFloat("##pieceBlend", &seconds, 0.01f, 0.05f, 1.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
             {
                 const auto ticks = static_cast<std::uint32_t>(std::lround(seconds * 1000.0f));
                 if (piece.joined || takesOver)
@@ -6993,7 +7181,7 @@ namespace IWXMVM::UI
             Label("Height");
             auto height = actor.flyHeight;
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::DragFloat("##actorFlyHeight", &height, 2.0f, 0.0f, 20000.0f, "%.0f u",
+            if (ImGuiEx::DragFloat("##actorFlyHeight", &height, 2.0f, 0.0f, 20000.0f, "%.0f u",
                                  ImGuiSliderFlags_AlwaysClamp))
             {
                 const auto lift = height - actor.flyHeight;
@@ -7020,7 +7208,7 @@ namespace IWXMVM::UI
         Label("Speed");
         ImGui::SetNextItemWidth(-FLT_MIN);
         const auto most = std::max(1000.0f, info.presets.back().speed * 1.5f);
-        ImGui::DragFloat("##actorPathSpeed", &actor.pathSpeed, std::max(1.0f, most / 1000.0f), 0.0f, most,
+        ImGuiEx::DragFloat("##actorPathSpeed", &actor.pathSpeed, std::max(1.0f, most / 1000.0f), 0.0f, most,
                          "%.0f units/s", ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit())
             Components::Actors::FitOnlyWalk(actor);
@@ -7129,7 +7317,7 @@ namespace IWXMVM::UI
             return;
         }
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::DragFloat("##actorPathSpeed", &actor.pathSpeed, 1.0f, 0.0f, 1000.0f, "%.0f units/s",
+        ImGuiEx::DragFloat("##actorPathSpeed", &actor.pathSpeed, 1.0f, 0.0f, 1000.0f, "%.0f units/s",
                          ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit())
             Components::Actors::FitOnlyWalk(actor);
@@ -7284,11 +7472,11 @@ namespace IWXMVM::UI
         ImGuiEx::Keyframeable::Record("actors.movement.bone");
         Label("Moved");
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::DragFloat3("##attachedOffset", &attachment.offset.x, 0.5f, 0.0f, 0.0f, "%.1f");
+        ImGuiEx::DragFloat3("##attachedOffset", &attachment.offset.x, 0.5f, 0.0f, 0.0f, "%.1f");
         ImGui::SetItemTooltip("From the bone: forward, left and up of the way it faces");
         Label("Facing");
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::DragFloat("##attachedYaw", &attachment.yaw, 1.0f, -180.0f, 180.0f, "%.0f deg");
+        ImGuiEx::DragFloat("##attachedYaw", &attachment.yaw, 1.0f, -180.0f, 180.0f, "%.0f deg");
         ImGui::SetItemTooltip("Turned from the way the bone faces");
     }
 
@@ -7719,12 +7907,12 @@ namespace IWXMVM::UI
                                                      glm::vec3(0, 0, -1));
             Label("Position");
             ImGui::SetNextItemWidth(-FLT_MIN);
-            ImGui::DragFloat3("##effectPosition", &actor.position.x, 1.0f, 0.0f, 0.0f, "%.1f");
+            ImGuiEx::DragFloat3("##effectPosition", &actor.position.x, 1.0f, 0.0f, 0.0f, "%.1f");
             ImGuiEx::Keyframeable::Record("actors.effect.position");
             Label("Facing");
             glm::vec3 facing(effect.pitch, actor.yaw, effect.roll);
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::DragFloat3("##effectFacing", &facing.x, 1.0f, 0.0f, 0.0f, "%.1f deg"))
+            if (ImGuiEx::DragFloat3("##effectFacing", &facing.x, 1.0f, 0.0f, 0.0f, "%.1f deg"))
             {
                 effect.pitch = std::clamp(facing.x, -90.0f, 90.0f);
                 actor.yaw = std::remainder(facing.y, 360.0f);
@@ -7778,7 +7966,7 @@ namespace IWXMVM::UI
                 Label("Every");
                 float every = effect.every / 1000.0f;
                 ImGui::SetNextItemWidth(-FLT_MIN);
-                if (ImGui::DragFloat("##effectEvery", &every, 0.01f, 0.1f, 60.0f, "%.2f s",
+                if (ImGuiEx::DragFloat("##effectEvery", &every, 0.01f, 0.1f, 60.0f, "%.2f s",
                                      ImGuiSliderFlags_AlwaysClamp))
                     effect.every = static_cast<std::uint32_t>(every * 1000.0f);
                 ImGuiEx::Keyframeable::Record("actors.effect.every");
@@ -7966,7 +8154,7 @@ namespace IWXMVM::UI
                     Components::Lights::GetProperty(light.id, Channel::Position).type, place,
                     [&](const char* id, Types::KeyframeValue& value) {
                         const bool changed =
-                            ImGui::DragFloat3(id, &value.vector3.x, light.follow ? 0.25f : 1.0f, 0.0f, 0.0f, "%.1f");
+                            ImGuiEx::DragFloat3(id, &value.vector3.x, light.follow ? 0.25f : 1.0f, 0.0f, 0.0f, "%.1f");
                         ImGuiEx::Keyframeable::Record(light.follow ? "actors.light.offset" : "actors.light.position");
                         ImGui::SetItemTooltip("%s",
                                               light.follow ? "Forward, left and up from the bone" : "Where it is");
@@ -7983,7 +8171,7 @@ namespace IWXMVM::UI
                 if (ImGuiEx::Keyframeable::Row(
                         "Aim", aimProperty.type, aim,
                         [&](const char* id, Types::KeyframeValue& value) {
-                            if (!ImGui::DragFloat2(id, &value.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f deg"))
+                            if (!ImGuiEx::DragFloat2(id, &value.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f deg"))
                             {
                                 ImGuiEx::Keyframeable::Record("actors.light.aimangles");
                                 ImGui::SetItemTooltip("Pitch and yaw of the way it points: pitch 90 is straight down");
@@ -8200,7 +8388,7 @@ namespace IWXMVM::UI
             if (ImGuiEx::Keyframeable::Row(
                     "Position", Components::Props::GetProperty(prop.id, Channel::Position).type, position,
                     [&](const char* id, Types::KeyframeValue& value) {
-                        const bool changed = ImGui::DragFloat3(id, &value.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f");
+                        const bool changed = ImGuiEx::DragFloat3(id, &value.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f");
                         ImGuiEx::Keyframeable::Record("actors.prop.position");
                         ImGui::SetItemTooltip("Where it stands");
                         return changed;
@@ -8215,7 +8403,7 @@ namespace IWXMVM::UI
             if (ImGuiEx::Keyframeable::Row(
                     "Turn", turnProperty.type, turn,
                     [&](const char* id, Types::KeyframeValue& value) {
-                        const bool changed = ImGui::DragFloat3(id, &value.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f deg");
+                        const bool changed = ImGuiEx::DragFloat3(id, &value.vector3.x, 1.0f, 0.0f, 0.0f, "%.1f deg");
                         ImGuiEx::Keyframeable::Record("actors.prop.turn");
                         ImGui::SetItemTooltip("Pitch, yaw and roll");
                         // (a key takes the angles nearest the key before it, so it turns the short way)
@@ -8283,7 +8471,7 @@ namespace IWXMVM::UI
                 BeginLightRow(std::format("Point {}", i + 1).c_str());
                 const auto button = ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
                 ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - button - ImGui::GetStyle().ItemSpacing.x);
-                ImGui::DragFloat3("##mortarPoint", &mortar.points[i].x, 1.0f, 0.0f, 0.0f, "%.0f");
+                ImGuiEx::DragFloat3("##mortarPoint", &mortar.points[i].x, 1.0f, 0.0f, 0.0f, "%.0f");
                 ImGuiEx::Keyframeable::Record(std::format("actors.mortar.point.{}", i));
                 ImGui::SameLine();
                 if (ImGui::Button(ICON_FA_LOCATION_CROSSHAIRS))

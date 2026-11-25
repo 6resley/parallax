@@ -70,7 +70,7 @@ namespace IWXMVM::UI
     // the same for the selected actor's animation library, when its Animation section is drawn next
     void RequestAnimationLibrary(bool takePictures);
     // and for the effect library, when the Cast tab is drawn next
-    void RequestEffectLibrary(bool takePictures);
+    void RequestEffectLibrary(bool takePictures, bool anew = false);
 
     // opens every section of the Actors panel when it is drawn next, and turns its Advanced switch off (the harness, as
     // each scenario starts)

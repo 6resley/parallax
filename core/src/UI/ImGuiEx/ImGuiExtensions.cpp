@@ -16,6 +16,31 @@
 
 namespace ImGuiEx
 {
+    HotText::HotText()
+    {
+        const auto& colors = ImGui::GetStyle().Colors;
+        const auto accent = colors[ImGuiCol_CheckMark];
+        ImGui::PushStyleColor(ImGuiCol_Text, accent);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(accent.x, accent.y, accent.z, 0.12f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(accent.x, accent.y, accent.z, 0.2f));
+    }
+
+    HotText::~HotText()
+    {
+        ImGui::PopStyleColor(4);
+        // (nothing where the item was clipped away)
+        if (!ImGui::IsItemVisible())
+            return;
+        const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        const auto inset = ImGui::GetStyle().FramePadding.x;
+        const bool held = ImGui::IsItemActive(), over = ImGui::IsItemHovered();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x + inset, max.y - 2.0f), ImVec2(max.x - inset, max.y - 2.0f),
+                                            ImGui::GetColorU32(ImGuiCol_CheckMark, held || over ? 0.8f : 0.3f));
+        if ((over || held) && !ImGui::GetIO().WantTextInput)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+    }
+
     void DrawLine3D(glm::vec3 from, glm::vec3 to, ImVec4 color, float thickness)
     {
         using namespace IWXMVM;

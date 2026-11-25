@@ -23,6 +23,42 @@ namespace ImGuiEx
     bool DragSlider(const char* label, float* v, float v_min, float v_max, const char* format = "%.2f",
                     const DragSliderOptions& options = {});
 
+    // A number dragged left and right to change it, shown as After Effects shows its values: coloured text with a
+    // line under it and no box around it (a double-click or Ctrl+click types it). ImGui's Drag controls, restyled:
+    // HotText colours what is drawn while it lives, and underlines the item drawn last as it goes.
+    struct HotText
+    {
+        HotText();
+        ~HotText();
+        HotText(const HotText&) = delete;
+        HotText& operator=(const HotText&) = delete;
+    };
+    template <typename... Args> bool DragFloat(Args&&... args)
+    {
+        HotText hot;
+        return ImGui::DragFloat(std::forward<Args>(args)...);
+    }
+    template <typename... Args> bool DragFloat2(Args&&... args)
+    {
+        HotText hot;
+        return ImGui::DragFloat2(std::forward<Args>(args)...);
+    }
+    template <typename... Args> bool DragFloat3(Args&&... args)
+    {
+        HotText hot;
+        return ImGui::DragFloat3(std::forward<Args>(args)...);
+    }
+    template <typename... Args> bool DragFloat4(Args&&... args)
+    {
+        HotText hot;
+        return ImGui::DragFloat4(std::forward<Args>(args)...);
+    }
+    template <typename... Args> bool DragInt(Args&&... args)
+    {
+        HotText hot;
+        return ImGui::DragInt(std::forward<Args>(args)...);
+    }
+
     // A right-click menu with a reset entry for the last item. Returns true when the entry is chosen. Groups such as
     // ColorEdit3 have no ID of their own, so they need a popupId.
     bool ResetMenu(const char* valueText, const char* popupId = nullptr);
