@@ -13,6 +13,7 @@
 #include "Components/Rendering.hpp"
 #include "Utilities/HookManager.hpp"
 #include "UI/UIManager.hpp"
+#include "UI/Components/ActorsMenu.hpp"
 
 #include "Addresses.hpp"
 #include "CrashLog.hpp"
@@ -38,6 +39,10 @@ namespace IWXMVM::IW4::Props
             void* data;
         };
         constexpr std::int32_t ASSET_TYPE_XMODEL = 4;
+        // In an XModel: its radius (a float), then its box's middle and half its size (three floats each). From the
+        // layout of IW4's XModel as it is commonly documented, not checked against the game's code: only read, and
+        // only for the prop library's pictures, where numbers that can't be right are left out
+        constexpr std::size_t XMODEL_RADIUS = 0x104;
         using DB_EnumXAssets_t = void(__cdecl*)(std::int32_t type, void(__cdecl*)(XAssetHeader, void*), void* userdata,
                                                 bool overrides);
 
@@ -477,7 +482,8 @@ namespace IWXMVM::IW4::Props
                 LOG_WARN("IW4 props: \"{}\" isn't drawn: {}", model, why);
         }
 
-        void Draw(std::uint32_t id, const std::string& name, glm::vec3 point, glm::vec3 angles)
+        void Draw(std::uint32_t id, const std::string& name, glm::vec3 point, glm::vec3 angles,
+                  std::optional<glm::vec3> light = std::nullopt)
         {
             auto found = drawn.find(id);
             if (found != drawn.end() &&
@@ -532,7 +538,8 @@ namespace IWXMVM::IW4::Props
                 reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, prop.handle, pose->origin, radius);
                 prop.linkedAt = point;
             }
-            float lightingOrigin[3] = {point.x, point.y, point.z + 32.0f};
+            const auto lit = light.value_or(point + glm::vec3(0.0f, 0.0f, 32.0f));
+            float lightingOrigin[3] = {lit.x, lit.y, lit.z};
             CrashLog::SetNote("props: adding a model to the frame's scene");
             reinterpret_cast<R_AddDObjToScene_t>(Addresses::R_AddDObjToScene)(prop.obj, pose, prop.handle, 0,
                                                                               lightingOrigin, 0.0f);
@@ -556,6 +563,49 @@ namespace IWXMVM::IW4::Props
             if (!preview)
             {
                 previewPlace.reset();
+                return;
+            }
+            if (preview->portrait)
+            {
+                previewPlace.reset();
+                const auto model = models.find(preview->model);
+                if (model == models.end())
+                    return;
+                // the model's radius, then its box (its middle and half its size), as the game keeps them
+                const auto numbers = reinterpret_cast<const float*>(reinterpret_cast<std::uintptr_t>(model->second) +
+                                                                    XMODEL_RADIUS);
+                auto radius = numbers[0];
+                glm::vec3 middle(numbers[1], numbers[2], numbers[3]);
+                const glm::vec3 half(numbers[4], numbers[5], numbers[6]);
+                auto size = glm::length(half);
+                // (numbers that can't be a model's: it is shown as a ball about its origin)
+                if (!(radius > 0.01f && radius < 20000.0f))
+                    radius = 32.0f;
+                if (!(size > 0.01f && size <= radius * 1.8f && glm::length(middle) <= radius + 1.0f) ||
+                    half.x < 0.0f || half.y < 0.0f || half.z < 0.0f)
+                {
+                    middle = glm::vec3(0.0f);
+                    size = radius;
+                }
+                // Turned as the camera sees it, whichever way that looks (up at the sky, for a plain background): its
+                // axes from the camera's, three quarters on and seen a little from above, and from them the game's
+                // angles
+                const auto ahead = glm::normalize(preview->direction);
+                auto left = glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), ahead);
+                left = glm::length(left) > 0.001f ? glm::normalize(left) : glm::vec3(0.0f, 1.0f, 0.0f);
+                const auto up = glm::cross(ahead, left);
+                const auto tilt = glm::radians(14.0f);
+                const auto level = ahead * std::cos(tilt) + up * std::sin(tilt);
+                const auto top = up * std::cos(tilt) - ahead * std::sin(tilt);
+                const auto turn = glm::radians(215.0f);
+                const auto forward = level * std::cos(turn) + left * std::sin(turn);
+                const auto side = left * std::cos(turn) - level * std::sin(turn);
+                const glm::vec3 angles(glm::degrees(-std::asin(std::clamp(forward.z, -1.0f, 1.0f))),
+                                       glm::degrees(std::atan2(forward.y, forward.x)),
+                                       glm::degrees(std::atan2(side.z, top.z)));
+                const auto offset = forward * middle.x + side * middle.y + top * middle.z;
+                const auto distance = std::max(size * 2.6f, 14.0f);
+                Draw(0, preview->model, preview->origin + ahead * distance - offset, angles, preview->light);
                 return;
             }
             if (!previewPlace || previewPlace->origin != preview->origin || previewPlace->direction != preview->direction)
@@ -2090,6 +2140,20 @@ namespace IWXMVM::IW4::Props
                     }
                     Components::Actors::Update(actor);
                 }
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
+            // ("library" opens the selected actor's character library; "library pictures" takes its pictures too)
+            // ("props" and "props pictures": the prop library, likewise)
+            if (body.starts_with("props"))
+            {
+                UI::RequestPropLibrary(body.ends_with("pictures"));
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
+            if (body.starts_with("library"))
+            {
+                UI::RequestCharacterLibrary(body.ends_with("pictures"));
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }

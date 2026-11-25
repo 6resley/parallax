@@ -260,6 +260,7 @@
     <ClCompile Include="src\UI\Components\KillsMenu.cpp" />
     <ClCompile Include="src\UI\ImGuiEx\KeyframeableControls.cpp" />
     <ClCompile Include="src\UI\UIImage.cpp" />
+    <ClCompile Include="src\UI\Thumbnails.cpp" />
     <ClCompile Include="src\UI\UIManager.cpp" />
     <ClCompile Include="src\UI\TimelineGroups.cpp" />
     <ClCompile Include="src\UI\TimelineMath.cpp" />

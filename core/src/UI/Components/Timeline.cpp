@@ -3252,7 +3252,7 @@ namespace IWXMVM::UI
                 item(property, KeyframeManager::Get().GetKeyframes(property), boneCameraOpen);
             }
             ImGui::Separator();
-            if (ImGui::MenuItem(ICON_FA_PERSON " Actor (on the Scene tab)"))
+            if (ImGui::MenuItem(ICON_FA_PERSON " Actor (on the Cast tab)"))
                 UIManager::Get().SelectTab(Tab::Scene, Page::Actors);
             ImGui::EndPopup();
         }

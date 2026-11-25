@@ -61,6 +61,13 @@ namespace IWXMVM::UI
     bool PropBrowser(const char* popupId, const Types::ActorCatalog& catalog, std::string& choice, std::string& filter,
                      std::string& group, const char* use, const PropPreviewRay& preview, ImVec2 keepClear);
 
+    // Opens the selected actor's character library when its Look is drawn next, and has its pictures taken too if
+    // asked (the harness)
+    void RequestCharacterLibrary(bool takePictures);
+    // opens the prop library when the Cast tab is drawn next, and has the pictures of the models it lists taken too
+    // if asked (the harness)
+    void RequestPropLibrary(bool takePictures);
+
     // opens every section of the Actors panel when it is drawn next, and turns its Advanced switch off (the harness, as
     // each scenario starts)
     void ResetActorPanel();

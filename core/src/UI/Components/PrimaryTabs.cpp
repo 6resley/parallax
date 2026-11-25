@@ -28,11 +28,11 @@ namespace IWXMVM::UI
             const char* name;  // for the harness
         };
         constexpr std::array<TabButton, static_cast<std::size_t>(Tab::Count)> TABS = {{
-            {Tab::Demo, ICON_FA_FILM, "Demo", "demo"},
-            {Tab::Camera, ICON_FA_VIDEO, "Camera", "camera"},
-            {Tab::Look, ICON_FA_SLIDERS, "Look", "look"},
-            {Tab::Scene, ICON_FA_PERSON, "Scene", "scene"},
-            {Tab::Record, ICON_FA_CIRCLE, "Record", "record"},
+            {Tab::Demo, ICON_FA_FILM, "Film", "demo"},
+            {Tab::Camera, ICON_FA_VIDEO, "Cam", "camera"},
+            {Tab::Look, ICON_FA_SLIDERS, "Element", "look"},
+            {Tab::Scene, ICON_FA_PERSON, "Cast", "scene"},
+            {Tab::Record, ICON_FA_CIRCLE, "Rec", "record"},
         }};
 
         struct PageButton
@@ -164,7 +164,7 @@ namespace IWXMVM::UI
                 });
                 if (keys.empty())
                     return {};
-                return DescribePropertyKeys(keys, "Look");
+                return DescribePropertyKeys(keys, "Element");
             }
             if (tab == Tab::Scene && page == Page::Actors)
             {
@@ -258,7 +258,7 @@ namespace IWXMVM::UI
         ImGui::Text(label);
         ImGui::PopFont();
         ImGui::Dummy(ImVec2(0, 5));
-        ImGui::TextWrapped("Play a demo first (Demo > Browse).");
+        ImGui::TextWrapped("Play a demo first (the Film tab).");
         ImGui::Dummy(ImVec2(0, 5));
         if (ImGui::Button(ICON_FA_FOLDER_OPEN "  Browse demos"))
             UIManager::Get().SelectTab(Tab::Demo, Page::Browse);

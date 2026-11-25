@@ -478,7 +478,7 @@ namespace IWXMVM::UI
                 return std::nullopt;
             if (UIManager::Get().IsShown(Page::Actors))
                 return UIManager::Get().GetUIComponent<ActorsMenu>(Component::ActorsMenu)->GetEditUnavailableReason(remove);
-            return "Select something on the timeline, or an actor on the Scene tab";
+            return "Select something on the timeline, or an actor on the Cast tab";
         }
 
         // not while a drag is still changing something: it ends as a step of its own (typing keeps keys from

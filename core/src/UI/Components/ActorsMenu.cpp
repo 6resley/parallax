@@ -35,6 +35,7 @@
 #include "UI/GaitColors.hpp"
 #include "UI/UIManager.hpp"
 #include "UI/Toasts.hpp"
+#include "UI/Thumbnails.hpp"
 #include "UI/Components/ReloadStrip.hpp"
 #include "UI/Components/Timeline.hpp"
 #include "UI/ImGuiEx/ImGuiExtensions.hpp"
@@ -243,7 +244,7 @@ namespace IWXMVM::UI
         return lower(text).find(lower(filter)) != std::string::npos;
     }
 
-    void FilterField(const char* id, std::string& filter)
+    void FilterField(const char* id, std::string& filter, float width = -FLT_MIN)
     {
         if (ImGui::IsWindowAppearing())
         {
@@ -252,10 +253,127 @@ namespace IWXMVM::UI
         }
         char buffer[128];
         strncpy_s(buffer, filter.c_str(), _TRUNCATE);
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::SetNextItemWidth(width);
         if (ImGui::InputTextWithHint(id, ICON_FA_MAGNIFYING_GLASS " Search", buffer, sizeof(buffer)))
             filter = buffer;
     }
+
+    // ---- the libraries' pictures (UI::Thumbnails): tiles and grids of them --------------------------------------
+    namespace
+    {
+        // a square picture (a part of its texture), or an icon on a sunk square while there is none; ringed with the
+        // accent when it is the one chosen, lit under the mouse
+        void DrawPicture(ImVec2 min, ImVec2 max, ImTextureID texture, ImVec2 uv0, ImVec2 uv1, bool selected,
+                         bool hovered, const char* icon)
+        {
+            auto* draw = ImGui::GetWindowDrawList();
+            const auto rounding = ImGui::GetStyle().FrameRounding;
+            draw->AddRectFilled(min, max, ImGui::GetColorU32(ImGuiCol_FrameBg), rounding);
+            if (texture)
+                draw->AddImageRounded(texture, min, max, uv0, uv1, IM_COL32_WHITE, rounding);
+            else
+            {
+                auto* font = UIManager::Get().GetIconFont();
+                const auto iconSize = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0.0f, icon);
+                draw->AddText(font, font->FontSize,
+                              ImVec2(std::floor((min.x + max.x - iconSize.x) * 0.5f),
+                                     std::floor((min.y + max.y - iconSize.y) * 0.5f)),
+                              ImGui::GetColorU32(ImGuiCol_TextDisabled), icon);
+            }
+            if (selected)
+                draw->AddRect(min, max, Theme::U32(Theme::Current().accent), rounding, 0, 2.0f);
+            else if (hovered)
+                draw->AddRect(min, max, ImGui::GetColorU32(ImGuiCol_Text), rounding);
+        }
+
+        // a square picture as a button
+        bool PictureTile(const char* id, ImTextureID texture, float size, bool selected, const char* icon)
+        {
+            const bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size));
+            DrawPicture(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), texture, ImVec2(0, 0), ImVec2(1, 1), selected,
+                        ImGui::IsItemHovered(), icon);
+            return pressed;
+        }
+
+        struct GridTile
+        {
+            std::string name;  // under its picture, cut at the tile's width
+            std::string tip;   // under the mouse; its name when empty
+            ImTextureID texture = nullptr;
+            ImVec2 uv0{0, 0}, uv1{1, 1};
+            bool selected = false;
+            bool dimmed = false;
+        };
+        struct GridResult
+        {
+            std::optional<std::size_t> clicked, hovered;
+            bool doubleClicked = false;
+        };
+
+        // A scrolling grid of picture tiles with their names under them, as many in a row as fit; only the rows in
+        // sight are asked for (get(index, hovered) gives a tile) and drawn
+        template <typename Get>
+        GridResult PictureGrid(const char* id, ImVec2 size, std::size_t count, float tile, const char* icon, Get&& get)
+        {
+            GridResult result;
+            if (ImGui::BeginChild(id, size, true))
+            {
+                const auto& style = ImGui::GetStyle();
+                const auto lineHeight = ImGui::GetTextLineHeight();
+                const auto columns = static_cast<std::size_t>(std::max(
+                    1.0f, std::floor((ImGui::GetContentRegionAvail().x + style.ItemSpacing.x) /
+                                     (tile + style.ItemSpacing.x))));
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>((count + columns - 1) / columns),
+                              tile + lineHeight + style.ItemSpacing.y * 2);
+                while (clipper.Step())
+                {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+                    {
+                        for (std::size_t column = 0; column < columns; ++column)
+                        {
+                            const auto index = static_cast<std::size_t>(row) * columns + column;
+                            if (index >= count)
+                                break;
+                            if (column > 0)
+                                ImGui::SameLine();
+                            ImGui::PushID(static_cast<int>(index));
+                            ImGui::BeginGroup();
+                            if (ImGui::InvisibleButton("##tile", ImVec2(tile, tile)))
+                                result.clicked = index;
+                            const bool hovered = ImGui::IsItemHovered();
+                            const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                            const GridTile each = get(index, hovered);
+                            if (hovered)
+                            {
+                                result.hovered = index;
+                                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                                {
+                                    result.clicked = index;
+                                    result.doubleClicked = true;
+                                }
+                                ImGui::SetTooltip("%s", each.tip.empty() ? each.name.c_str() : each.tip.c_str());
+                            }
+                            DrawPicture(min, max, each.texture, each.uv0, each.uv1, each.selected, hovered, icon);
+                            const auto at = ImGui::GetCursorScreenPos();
+                            auto* draw = ImGui::GetWindowDrawList();
+                            draw->PushClipRect(at, ImVec2(at.x + tile, at.y + lineHeight), true);
+                            draw->AddText(at, ImGui::GetColorU32(each.dimmed ? ImGuiCol_TextDisabled : ImGuiCol_Text),
+                                          each.name.c_str());
+                            draw->PopClipRect();
+                            ImGui::Dummy(ImVec2(tile, lineHeight));
+                            ImGui::EndGroup();
+                            ImGui::PopID();
+                        }
+                    }
+                }
+                if (count == 0)
+                    ImGui::TextDisabled("None here: try another word");
+            }
+            ImGui::EndChild();
+            return result;
+        }
+    }  // namespace
 
     // how many bones models have together, as the catalog knows them
     std::uint32_t CountBones(const Catalog& catalog, std::initializer_list<std::string_view> models)
@@ -1492,6 +1610,27 @@ namespace IWXMVM::UI
         return chosen;
     }
 
+    namespace
+    {
+        constexpr const char* PROP_PICTURES = "props";
+        struct PropPictures
+        {
+            std::vector<std::string> names;
+            std::size_t index = 0, taken = 0;
+            int frames = 0;
+            bool active = false;
+            glm::vec3 light{}, wasPosition{}, wasForward{};
+        };
+        PropPictures propPictures;
+        bool propPicturesRequested = false, propLibraryRequested = false;
+    }  // namespace
+
+    void RequestPropLibrary(bool takePictures)
+    {
+        propLibraryRequested = true;
+        propPicturesRequested = takePictures;
+    }
+
     bool PropBrowser(const char* popupId, const Catalog& catalog, std::string& choice, std::string& filter,
                      std::string& group, const char* use, const PropPreviewRay& preview, ImVec2 keepClear)
     {
@@ -1510,9 +1649,9 @@ namespace IWXMVM::UI
         static std::string highlighted;
         if (ImGui::IsWindowAppearing())
             highlighted = choice;
-        const auto height = fontSize * 22;
+        const auto height = fontSize * 30;
         const auto groupWidth = fontSize * 10;
-        const auto listWidth = fontSize * 22;
+        const auto listWidth = fontSize * 39;
         const auto current = [&] {
             const auto found = std::ranges::find_if(
                 PropLogic::ALL_GROUPS, [&](PropLogic::Group each) { return PropLogic::GetGroupKey(each) == group; });
@@ -1554,36 +1693,75 @@ namespace IWXMVM::UI
         ImGui::SameLine();
         const auto shown = PropLogic::GetShown(catalog.props, catalog.mapProps, current, filter);
         std::optional<std::string> hovered;
-        if (ImGui::BeginChild("##propList", ImVec2(listWidth, height), true))
+        // a library of pictures: each model's (UI::Thumbnails, "props") with its name under it
+        const auto grid = PictureGrid("##propList", ImVec2(listWidth, height), shown.size(), std::floor(fontSize * 7.0f),
+                                      ICON_FA_CUBE, [&](std::size_t index, bool) {
+                                          const auto& name = shown[index];
+                                          return GridTile{.name = name,
+                                                          .texture = Thumbnails::Get(PROP_PICTURES, name),
+                                                          .selected = highlighted == name};
+                                      });
+        if (grid.hovered)
+            hovered = shown[*grid.hovered];
+        if (grid.clicked)
         {
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(shown.size()));
-            while (clipper.Step())
+            highlighted = shown[*grid.clicked];
+            if (grid.doubleClicked)
             {
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                choice = highlighted;
+                chosen = true;
+            }
+        }
+
+        // Its pictures, taken one model a few frames: each in the air in front of the camera, as far off as it shows
+        // whole (Components::Props::Preview's portrait)
+        if (ImGui::IsWindowAppearing())
+            propPictures = {};
+        auto& cameras = Components::CameraManager::Get();
+        if (std::exchange(propPicturesRequested, false) && !propPictures.active)
+        {
+            // the free camera high over where it was, looking a little up: nothing but sky behind the models, which
+            // take their light from where it was
+            const glm::vec3 position = cameras.GetActiveCamera()->GetPosition();
+            glm::vec3 forward = cameras.GetActiveCamera()->GetForwardVector();
+            forward.z = 0.0f;
+            forward = glm::length(forward) > 0.01f ? glm::normalize(forward) : glm::vec3(1.0f, 0.0f, 0.0f);
+            cameras.SetActiveCamera(Components::Camera::Mode::Free);
+            auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+            propPictures = {.names = shown, .active = true, .light = position, .wasPosition = camera->GetPosition(),
+                            .wasForward = camera->GetForwardVector()};
+            // (not far up: the map's light ends above it, and models there are black)
+            camera->GetPosition() = position + glm::vec3(0.0f, 0.0f, 250.0f);
+            camera->SetForwardVector(glm::normalize(forward + glm::vec3(0.0f, 0.0f, 0.85f)));
+        }
+        if (propPictures.active)
+        {
+            auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+            if (propPictures.index >= propPictures.names.size())
+            {
+                Toasts::Show(std::format("{} pictures taken", propPictures.taken));
+                LOG_INFO("Prop library: {} pictures taken of {} models", propPictures.taken, propPictures.names.size());
+                camera->GetPosition() = propPictures.wasPosition;
+                camera->SetForwardVector(propPictures.wasForward);
+                propPictures = {};
+            }
+            else
+            {
+                const auto& name = propPictures.names[propPictures.index];
+                const auto forward = camera->GetForwardVector();
+                const auto yaw = glm::degrees(std::atan2(forward.y, forward.x));
+                Components::Props::SetPreview({name, camera->GetPosition(), forward, yaw + 215.0f, true,
+                                               propPictures.light});
+                if (++propPictures.frames >= 10)
                 {
-                    const auto& name = shown[i];
-                    if (ImGui::Selectable(std::format("{}##prop", name).c_str(), highlighted == name,
-                                          ImGuiSelectableFlags_AllowDoubleClick))
-                    {
-                        highlighted = name;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                        {
-                            choice = name;
-                            chosen = true;
-                        }
-                    }
-                    ImGuiEx::Keyframeable::Record("props." + name);
-                    if (ImGui::IsItemHovered())
-                        hovered = name;
+                    propPictures.taken += Thumbnails::Capture(PROP_PICTURES, name) ? 1 : 0;
+                    ++propPictures.index;
+                    propPictures.frames = 0;
                 }
             }
-            if (shown.empty())
-                ImGui::TextDisabled("None here: try another word");
         }
-        ImGui::EndChild();
-        // the row under the mouse stands where it would go till the mouse leaves it
-        if (hovered)
+        // the one under the mouse stands where it would go till the mouse leaves it
+        else if (hovered)
             Components::Props::SetPreview({*hovered, preview.origin, preview.direction, preview.yaw});
         if (!chosen && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter)))
         {
@@ -1604,7 +1782,17 @@ namespace IWXMVM::UI
         ImGui::EndDisabled();
         ImGuiEx::Keyframeable::Record("props.use");
         ImGui::SameLine();
-        ImGui::TextDisabled("%zu models. Hover one to see it", shown.size());
+        ImGui::BeginDisabled(propPictures.active || shown.empty());
+        if (ImGui::Button(ICON_FA_CAMERA "  Take pictures"))
+            propPicturesRequested = true;
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Shows each model listed here in front of the camera and keeps a picture of it on this "
+                              "PC. Look at the sky or a plain wall first, with the demo paused");
+        ImGui::SameLine();
+        if (propPictures.active)
+            ImGui::TextDisabled("%zu of %zu...", propPictures.index + 1, propPictures.names.size());
+        else
+            ImGui::TextDisabled("%zu models. Hover one to see it", shown.size());
         if (chosen)
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -2396,19 +2584,182 @@ namespace IWXMVM::UI
         ImGui::EndCombo();
     }
 
+    // The character library's pictures (UI::Thumbnails, "characters"): taken one character at a time, each shown on
+    // an actor in front of the free camera until its models have drawn for a few frames, then the actor is as it was
+    namespace
+    {
+        constexpr const char* CHARACTER_PICTURES = "characters";
+        struct PictureJob
+        {
+            std::uint32_t actor = 0;
+            Types::Actor was;
+            std::vector<std::string> ids;
+            std::size_t index = 0;
+            std::size_t taken = 0;
+            bool applied = false;
+            std::vector<std::string> models;
+            int frames = 0;
+            int ready = 0;
+        };
+        std::optional<PictureJob> pictureJob;
+        // asked for from outside the panel (the harness): the library opened, its pictures taken
+        bool libraryRequested = false, picturesRequested = false;
+
+        // the free camera in front of an actor, a little to its side, its whole body in the frame's middle
+        void AimAtActor(const Types::Actor& actor)
+        {
+            const auto placement = Components::Actors::EvaluatePlacement(actor, Components::Playback::GetActorTick());
+            const auto angle = glm::radians(placement.yaw + 15.0f);
+            const auto to = placement.position + glm::vec3(0.0f, 0.0f, 37.0f);
+            const auto from = to + glm::vec3(std::cos(angle), std::sin(angle), 0.0f) * 84.0f;
+            auto& cameras = Components::CameraManager::Get();
+            cameras.SetActiveCamera(Components::Camera::Mode::Free);
+            auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+            camera->GetPosition() = from;
+            camera->SetForwardVector(glm::normalize(to - from));
+        }
+
+        void RunPictureJob()
+        {
+            if (!pictureJob)
+                return;
+            auto& job = *pictureJob;
+            const auto catalog = Components::Actors::GetCatalog();
+            if (!catalog || job.index >= job.ids.size() || !Components::Actors::GetActor(job.actor))
+            {
+                Components::Actors::Preview(job.was);
+                Toasts::Show(std::format("{} pictures taken", job.taken));
+                LOG_INFO("Character library: {} pictures taken of {} characters", job.taken, job.ids.size());
+                pictureJob.reset();
+                return;
+            }
+            const auto next = [&] {
+                ++job.index;
+                job.applied = false;
+            };
+            const auto* character = catalog->FindCharacter(job.ids[job.index]);
+            if (!character)
+                return next();
+            if (!job.applied)
+            {
+                auto shown = job.was;
+                Components::Actors::ApplyCharacter(shown, *character, {}, *catalog);
+                Components::Actors::Preview(shown);
+                AimAtActor(shown);
+                job.models = shown.models;
+                job.applied = true;
+                job.frames = job.ready = 0;
+                return;
+            }
+            ++job.frames;
+            if (catalog->HasModels(job.models))
+                ++job.ready;
+            if (job.ready >= 20)
+            {
+                if (Thumbnails::Capture(CHARACTER_PICTURES, character->id))
+                    ++job.taken;
+                else
+                    LOG_WARN("Character library: no picture of {} could be taken", character->id);
+                next();
+            }
+            else if (job.frames > 90)
+            {
+                // (its models aren't loaded: no picture)
+                next();
+            }
+        }
+
+    }  // namespace
+
+    void RequestCharacterLibrary(bool takePictures)
+    {
+        libraryRequested = true;
+        picturesRequested = takePictures;
+    }
+
+    // Who the actor is, from a library of pictures: the one it is as a tile, which opens the library, a grid of every
+    // character with its picture and name, searched by name
     void ActorsMenu::RenderCharacterPicker(Types::Actor& actor, const Catalog& catalog, const Types::Character* current)
     {
+        constexpr auto LIBRARY = "##characterLibrary";
         const auto unloaded = Components::Actors::HasCharacterZones() ? " (loading)" : " (not loaded)";
         const auto preview = current ? Components::CharacterLogic::Describe(*current, catalog.levels) +
                                            (catalog.HasModels(actor.models) ? "" : unloaded)
                              : actor.models.empty()
                                  ? std::string("None")
                                  : Components::Actors::DescribeModel(actor.models.front()) + " (no character)";
-        CharacterPicker("##actorCharacter", catalog, current, preview, nullptr, characterFilter, "actors.character",
-                        "character", false, "Who the actor is: the map's characters, the campaign's and Zombies'",
-                        [&](const Types::Character* character) {
-                            Components::Actors::ApplyCharacter(actor, *character, {}, catalog);
-                        });
+        const auto fontSize = ImGui::GetFontSize();
+        bool open = PictureTile("##actorCharacterTile",
+                                current ? Thumbnails::Get(CHARACTER_PICTURES, current->id) : nullptr,
+                                std::floor(fontSize * 4.5f), false, ICON_FA_PERSON);
+        ImGui::SetItemTooltip("Who the actor is. Click to open the character library");
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(preview.c_str());
+        ImGui::PopTextWrapPos();
+        open |= ImGui::Button(ICON_FA_IMAGES "  Character library...");
+        ImGuiEx::Keyframeable::Record("actors.character");
+        ImGui::EndGroup();
+        if (std::exchange(libraryRequested, false))
+            open = true;
+        if (open)
+            ImGui::OpenPopup(LIBRARY);
+
+        // (a popup is as large as what it holds: the grid has a size of its own)
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        if (!ImGui::BeginPopup(LIBRARY))
+            return;
+        const auto describe = [&](const Types::Character& character) {
+            return Components::CharacterLogic::Describe(character, catalog.levels);
+        };
+        const auto matches = [&](const Types::Character& character) {
+            return character.burntOf.empty() && (MatchesFilter(describe(character), characterFilter) ||
+                                                 MatchesFilter(character.id, characterFilter));
+        };
+        FilterField("##characterFilter", characterFilter, fontSize * 16.0f);
+        ImGuiEx::Keyframeable::Record("character.search");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(pictureJob.has_value());
+        bool take = ImGui::Button(ICON_FA_CAMERA "  Take pictures");
+        take |= std::exchange(picturesRequested, false);
+        if (take && !pictureJob)
+        {
+            PictureJob job{.actor = actor.id, .was = actor};
+            for (const auto& character : catalog.characters)
+                if (matches(character))
+                    job.ids.push_back(character.id);
+            pictureJob = std::move(job);
+        }
+        ImGui::EndDisabled();
+        ImGuiEx::Keyframeable::Record("character.pictures");
+        ImGui::SetItemTooltip("Shows each character listed here on this actor, in front of the free camera, and keeps "
+                              "a picture of it on this PC. The actor is as it was afterwards; pause the demo first");
+        if (pictureJob)
+        {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu of %zu...", std::min(pictureJob->index + 1, pictureJob->ids.size()),
+                                pictureJob->ids.size());
+        }
+
+        std::vector<const Types::Character*> shown;
+        for (const auto& character : catalog.characters)
+            if (matches(character))
+                shown.push_back(&character);
+        const auto grid = PictureGrid("##characterGrid", ImVec2(fontSize * 52.0f, fontSize * 34.0f), shown.size(),
+                                      std::floor(fontSize * 8.0f), ICON_FA_PERSON, [&](std::size_t index, bool) {
+                                          const auto& character = *shown[index];
+                                          return GridTile{.name = character.name,
+                                                          .tip = describe(character),
+                                                          .texture = Thumbnails::Get(CHARACTER_PICTURES, character.id),
+                                                          .selected = current && current->id == character.id};
+                                      });
+        if (grid.clicked && !pictureJob)
+        {
+            Components::Actors::ApplyCharacter(actor, *shown[*grid.clicked], {}, catalog);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
     }
 
     std::optional<std::int32_t> FacePaintRows(std::int32_t current, const char* keep,
@@ -6825,7 +7176,7 @@ namespace IWXMVM::UI
     {
         if (!UIManager::Get().IsShown(PanelLogic::Page::Actors) ||
             Mod::GetGameInterface()->GetGameState() != Types::GameState::InDemo || !Components::Actors::GetCatalog())
-            return "Select an actor on the Scene tab";
+            return "Select an actor on the Cast tab";
         const auto selected = Components::Actors::GetSelected();
         const auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
         if (!actor)
@@ -7731,6 +8082,11 @@ namespace IWXMVM::UI
     void ActorsMenu::RenderPropBrowser()
     {
         constexpr auto PROP_BROWSER_POPUP = "##propBrowser";
+        if (std::exchange(propLibraryRequested, false))
+        {
+            openPropBrowser = true;
+            propBrowserAdds = true;
+        }
         if (openPropBrowser)
         {
             ImGui::OpenPopup(PROP_BROWSER_POPUP);
@@ -8076,6 +8432,7 @@ namespace IWXMVM::UI
         flags |= ImGuiWindowFlags_NoBringToFrontOnFocus;
         if (ImGui::Begin("Actors", nullptr, flags))
         {
+            RunPictureJob();
             if (Mod::GetGameInterface()->IsHostingLiveGame())
             {
                 if (UIManager::Get().GetPage(PanelLogic::Tab::Scene) == PanelLogic::Page::You)

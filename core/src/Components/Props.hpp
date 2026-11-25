@@ -70,6 +70,11 @@ namespace IWXMVM::Components::Props
         glm::vec3 origin{0.0f};
         glm::vec3 direction{1.0f, 0.0f, 0.0f};
         float yaw = 0.0f;  // facing the camera
+        // for its picture (the prop library's): in the air along the ray from origin, as far off as its whole size
+        // shows, its middle on the ray, instead of standing on what the ray hits
+        bool portrait = false;
+        // where it takes its light from, for one shown away from where the map is lit; none for where it is
+        std::optional<glm::vec3> light;
     };
     void SetPreview(const Preview& preview);
     // (any thread: what was asked for in the last two frames of the render thread's)

@@ -142,14 +142,14 @@ namespace IWXMVM::UI::GettingStarted
             std::optional<Tab> tab;
         };
         const std::array<Feature, 6> features = {{
-            {ICON_FA_FILM, "Demo", "Pick a film and press Play.", Tab::Demo},
-            {ICON_FA_VIDEO, "Camera",
+            {ICON_FA_FILM, "Film", "Pick a film and press Play.", Tab::Demo},
+            {ICON_FA_VIDEO, "Cam",
              std::format("Free, Dolly and Bone cameras. Fly, then press {} to add campath nodes. Lens, shake, flares.",
                          key("campath.addNode")),
              Tab::Camera},
-            {ICON_FA_SLIDERS, "Look", "Colour, depth of field, sky and fog, and your own game .cfg files.", Tab::Look},
-            {ICON_FA_PERSON, "Scene", "Actors, killstreaks, props and effects, with animations and shots.", Tab::Scene},
-            {ICON_FA_CIRCLE, "Record",
+            {ICON_FA_SLIDERS, "Element", "Colour, depth of field, sky and fog, and your own game .cfg files.", Tab::Look},
+            {ICON_FA_PERSON, "Cast", "Actors, killstreaks, props and effects, with animations and shots.", Tab::Scene},
+            {ICON_FA_CIRCLE, "Rec",
              std::format("Set the range with {} and {}, then record video or multi-pass streams.",
                          key("capture.setStart"), key("capture.setEnd")),
              Tab::Record},

@@ -1276,7 +1276,7 @@ namespace IWXMVM::UI
         ImGui::SetItemTooltip("Lights nearer than 500 units get bigger flares, farther ones smaller (to 2x and a "
                               "quarter): the flare grows as the camera comes closer");
         ImGui::Checkbox("Blurred by Depth of Field##lensFlare", &settings.blurredByDepthOfField);
-        ImGui::SetItemTooltip("The Look tab's depth of field blurs the flare as it blurs what's around the light");
+        ImGui::SetItemTooltip("The Element tab's depth of field blurs the flare as it blurs what's around the light");
 
         heading("Glow");
         slider("Amount", "##flareGlow", &settings.glow, 0, 2);

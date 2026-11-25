@@ -108,6 +108,31 @@ namespace IWXMVM::IW4
                 }
             });
 
+            // For testing without anyone at the game: a file "iris\play-demo.txt" in the game's folder, a demo's path in
+            // it, plays that demo as the Film tab would (read at the menu too, where add-actor.txt isn't)
+            Events::RegisterListener(EventType::OnFrame, [this] {
+                static int framesUntilCheck = 0;
+                if (--framesUntilCheck > 0)
+                    return;
+                framesUntilCheck = 30;
+                char exe[MAX_PATH]{};
+                GetModuleFileNameA(nullptr, exe, MAX_PATH);
+                const auto file = std::filesystem::path(exe).parent_path() / "iris" / "play-demo.txt";
+                std::error_code error;
+                if (!std::filesystem::exists(file, error))
+                    return;
+                std::string path;
+                {
+                    std::ifstream stream(file);
+                    std::getline(stream, path);
+                }
+                std::filesystem::remove(file, error);
+                while (!path.empty() && std::isspace(static_cast<unsigned char>(path.back())))
+                    path.pop_back();
+                if (!path.empty())
+                    PlayDemo(path);
+            });
+
             // the state the game is in, logged as it changes, since the log is all there is to go by
             Events::RegisterListener(EventType::OnFrame, [this] {
                 static std::optional<std::string> last;
