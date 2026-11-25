@@ -82,6 +82,16 @@ namespace IWXMVM::Components::Props
 
     // The animation browser's preview: the animation of the row hovered (or picked), which a game that can't pose a
     // model for the browser plays on the selected actor in the view instead, while the browser asks for it each frame
+    // The effect library's pictures: an effect played once at a point of the world, facing up, for its picture to be
+    // taken (asked for by the UI, taken by the game as it draws its next frame)
+    struct EffectShot
+    {
+        std::string effect;
+        glm::vec3 origin{0.0f};
+    };
+    void RequestEffectShot(EffectShot shot);
+    std::vector<EffectShot> TakeEffectShots();
+
     // (seconds: held at that time into the animation, for the animation library's pictures; none: playing)
     void SetAnimationPreview(const std::string& animation, std::optional<float> seconds = std::nullopt);
     std::optional<std::string> GetAnimationPreview();

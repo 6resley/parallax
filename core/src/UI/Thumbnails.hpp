@@ -8,6 +8,10 @@ namespace IWXMVM::UI::Thumbnails
     // no picture
     ImTextureID Get(std::string_view kind, std::string_view id);
     bool Has(std::string_view kind, std::string_view id);
+    // whether there is a picture's file, without loading it
+    bool Exists(std::string_view kind, std::string_view id);
+    // where a kind's pictures are kept
+    std::filesystem::path GetFolder(std::string_view kind);
 
     // Takes one from the game's frame as it is in the back buffer now (before the editor draws over it): the square
     // in its middle, scaled down. Called while the editor's frame is built. False when it couldn't be taken.
@@ -16,7 +20,9 @@ namespace IWXMVM::UI::Thumbnails
     // A picture of several frames side by side (an animation's, showing its action): each call adds the game's frame
     // as it is now at its place in the strip, from frame 0 on; the last one (frames - 1) saves it. Shown a frame at a
     // time, by the part of the texture it is in. False when it couldn't be taken.
-    bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames);
+    // (part: how much of the frame's height the square taken is, about its middle: less leaves out the game's HUD at
+    // the frame's edges while a demo plays)
+    bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames, float part = 1.0f);
 
     // the pictures held as textures, let go (the device was made again; they load from their files when asked for)
     void Release();

@@ -1722,6 +1722,26 @@ namespace IWXMVM::IW4::Props
                 reinterpret_cast<SND_PlaySoundAlias_t>(Addresses::SND_PlaySoundAlias)(alias, ENTITYNUM_NONE, origin, 0, 1);
             }
 
+            // the effect library's pictures: each effect asked for, played once where it was asked, facing up
+            void PlayEffectShots()
+            {
+                for (const auto& shot : Components::Props::TakeEffectShots())
+                {
+                    const auto found = effects.find(shot.effect);
+                    if (found == effects.end() || !found->second)
+                        continue;
+                    const float origin[3] = {shot.origin.x, shot.origin.y, shot.origin.z};
+                    // (its forward axis up, as the game plays an explosion on the ground)
+                    const float axis[9] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f, 0.0f};
+                    CrashLog::SetNote("effects: playing one for its picture");
+                    using FX_PlayOrientedEffect_t = void(__cdecl*)(std::int32_t localClientNum, void* fx,
+                                                                   std::int32_t msecBegin, const float* origin,
+                                                                   const float* axis);
+                    reinterpret_cast<FX_PlayOrientedEffect_t>(Addresses::FX_PlayOrientedEffect)(
+                        0, found->second, *reinterpret_cast<std::int32_t*>(Addresses::CgTime), origin, axis);
+                }
+            }
+
             void* FindMuzzleFlash()
             {
                 for (const auto name : MUZZLE_FLASHES)
@@ -1966,6 +1986,7 @@ namespace IWXMVM::IW4::Props
                         Draw(actor, tick);
                 }
                 PlayEvents(tick);
+                PlayEffectShots();
 
                 // (an actor hidden for now keeps what was built for it; one that is gone doesn't)
                 std::erase_if(built, [](auto& entry) {
@@ -2180,6 +2201,13 @@ namespace IWXMVM::IW4::Props
                 return;
             }
             // ("library" opens the selected actor's character library; "library pictures" takes its pictures too)
+            // ("effects" and "effects pictures": the effect library, likewise)
+            if (body.starts_with("effects"))
+            {
+                UI::RequestEffectLibrary(body.ends_with("pictures"));
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
             // ("moves" and "moves pictures": the animation library, likewise)
             if (body.starts_with("moves"))
             {

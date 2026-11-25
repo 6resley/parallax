@@ -285,6 +285,24 @@ namespace IWXMVM::Components::Props
         animationPreviewFrame = frame;
     }
 
+    namespace
+    {
+        std::mutex effectShotMutex;
+        std::vector<EffectShot> effectShots;
+    }  // namespace
+
+    void RequestEffectShot(EffectShot shot)
+    {
+        std::lock_guard lock(effectShotMutex);
+        effectShots.push_back(std::move(shot));
+    }
+
+    std::vector<EffectShot> TakeEffectShots()
+    {
+        std::lock_guard lock(effectShotMutex);
+        return std::exchange(effectShots, {});
+    }
+
     std::optional<float> GetAnimationPreviewSeconds()
     {
         std::lock_guard lock(animationPreviewMutex);

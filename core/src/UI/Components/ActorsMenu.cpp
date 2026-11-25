@@ -1522,6 +1522,30 @@ namespace IWXMVM::UI
 
     // on the ground where the camera looks, facing the camera: where it stands, its key at the timeline's tick, or
     // a point of its path
+    // The effect library's pictures (UI::Thumbnails, "effects"): a strip of a few moments of each
+    namespace
+    {
+        constexpr const char* EFFECT_PICTURES = "effects";
+        constexpr int EFFECT_FRAMES = 4;
+        struct EffectPictures
+        {
+            std::vector<std::string> names;
+            std::size_t index = 0, taken = 0;
+            int frame = 0, waited = 0;
+            double played = 0.0;
+            bool active = false, wasPaused = false;
+            glm::vec3 wasPosition{}, wasForward{};
+        };
+        EffectPictures effectPictures;
+        bool effectPicturesRequested = false, effectLibraryRequested = false;
+    }  // namespace
+
+    void RequestEffectLibrary(bool takePictures)
+    {
+        effectLibraryRequested = true;
+        effectPicturesRequested = takePictures;
+    }
+
     bool EffectBrowser(const char* popupId, const Catalog& catalog, std::string& choice, std::string& filter,
                        std::string& category, const char* use)
     {
@@ -1533,9 +1557,9 @@ namespace IWXMVM::UI
         static std::string highlighted;
         if (ImGui::IsWindowAppearing())
             highlighted = choice;
-        const auto height = fontSize * 22;
+        const auto height = fontSize * 30;
         const auto categoryWidth = fontSize * 11;
-        const auto listWidth = fontSize * 30;
+        const auto listWidth = fontSize * 39;
         const auto& categories = ActorLogic::GetEffectCategories();
         const auto recent = Components::Actors::GetRecentEffects();
         if (category != "All" && category != "Favorites" && category != "Recent" &&
@@ -1607,61 +1631,159 @@ namespace IWXMVM::UI
                 filter = buffer;
             ImGuiEx::Keyframeable::Record("effects.search");
         }
-        if (ImGui::BeginChild("##effectList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()),
-                              true) &&
-            ImGui::BeginTable("##effectTable", 4, ImGuiTableFlags_SizingFixedFit))
+        // a library of pictures: each effect's (a strip of moments of it, which play under the mouse) with its name
+        // under it; a right-click makes one a favourite
         {
-            ImGui::TableSetupColumn("##favorite", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("##folder", ImGuiTableColumnFlags_WidthFixed, fontSize * 8.0f);
-            ImGui::TableSetupColumn("##plays", ImGuiTableColumnFlags_WidthFixed, fontSize * 3.2f);
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(shown.size()));
-            while (clipper.Step())
-            {
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-                {
-                    const auto& name = *shown[i];
-                    const auto info = catalog.effectInfo.find(name);
-                    const auto plays = info != catalog.effectInfo.end() ? info->second : Catalog::EffectInfo{};
+            const auto grid = PictureGrid(
+                "##effectList", ImVec2(listWidth, height - 2 * ImGui::GetFrameHeightWithSpacing()), shown.size(),
+                std::floor(fontSize * 7.0f), ICON_FA_WAND_MAGIC_SPARKLES, [&](std::size_t index, bool over) {
+                    const auto& name = *shown[index];
                     const auto slash = name.find_last_of('/');
-                    ImGui::TableNextRow();
-                    ImGui::PushID(name.c_str());
-                    ImGui::TableSetColumnIndex(0);
-                    const bool favorite = Components::Actors::IsFavoriteEffect(name);
-                    ImGui::PushStyleColor(ImGuiCol_Text, favorite ? Theme::Favorite()
-                                                                  : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    if (ImGui::SmallButton(ICON_FA_STAR))
-                        Components::Actors::SetFavoriteEffect(name, !favorite);
-                    ImGui::PopStyleColor();
-                    ImGui::TableSetColumnIndex(1);
-                    if (ImGui::Selectable(std::format("{}##row", name.substr(slash + 1)).c_str(), highlighted == name,
-                                          ImGuiSelectableFlags_AllowDoubleClick))
+                    const auto moment = over ? static_cast<int>(ImGui::GetTime() * 5.0) % EFFECT_FRAMES : 1;
+                    GridTile tile{.name = name.substr(slash + 1),
+                                  .texture = Thumbnails::Get(EFFECT_PICTURES, name),
+                                  .uv0 = ImVec2(static_cast<float>(moment) / EFFECT_FRAMES, 0.0f),
+                                  .uv1 = ImVec2(static_cast<float>(moment + 1) / EFFECT_FRAMES, 1.0f),
+                                  .selected = highlighted == name,
+                                  .badge = Components::Actors::IsFavoriteEffect(name) ? ICON_FA_STAR : nullptr};
+                    if (over)
                     {
-                        highlighted = name;
-                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                        {
-                            choice = name;
-                            chosen = true;
-                        }
+                        const auto info = catalog.effectInfo.find(name);
+                        const auto plays = info != catalog.effectInfo.end() ? info->second : Catalog::EffectInfo{};
+                        tile.tip = std::format("{}\n{}\nRight-click: a favourite", name,
+                                               ActorLogic::DescribeEffect(plays));
                     }
-                    ImGuiEx::Keyframeable::Record("effects." + name);
-                    ImGui::SetItemTooltip("%s\n%s", name.c_str(), ActorLogic::DescribeEffect(plays).c_str());
-                    ImGui::TableSetColumnIndex(2);
-                    ImGui::TextDisabled("%s", slash == std::string::npos ? "" : name.substr(0, slash).c_str());
-                    ImGui::TableSetColumnIndex(3);
-                    if (ActorLogic::EffectLoops(plays))
-                        ImGui::TextColored(Theme::Note(), "Loops");
-                    else
-                        ImGui::TextDisabled("Once");
-                    ImGui::PopID();
+                    return tile;
+                });
+            if (grid.hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+            {
+                const auto& name = *shown[*grid.hovered];
+                Components::Actors::SetFavoriteEffect(name, !Components::Actors::IsFavoriteEffect(name));
+            }
+            if (grid.clicked)
+            {
+                highlighted = *shown[*grid.clicked];
+                if (grid.doubleClicked)
+                {
+                    choice = highlighted;
+                    chosen = true;
                 }
             }
-            ImGui::EndTable();
-            if (shown.empty())
-                ImGui::TextDisabled("None here: try another word, or All");
         }
-        ImGui::EndChild();
+
+        // Its pictures: each effect shown here that plays once, played in the air in front of the free camera (which
+        // looks up at the sky, a new way for each so the one before isn't in the picture), with the demo playing,
+        // since effects stand still while it is paused
+        if (ImGui::IsWindowAppearing())
+            effectPictures = {};
+        ImGui::BeginDisabled(effectPictures.active || shown.empty());
+        bool take = ImGui::Button(ICON_FA_CAMERA "  Take pictures");
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Plays each effect listed here that plays once in front of the camera, against the sky, "
+                              "and keeps pictures of it on this PC. The demo plays meanwhile, and is paused again "
+                              "afterwards if it was. Those that have a picture are left as they are (hold Shift "
+                              "to take them all again)");
+        take |= std::exchange(effectPicturesRequested, false);
+        auto& cameras = Components::CameraManager::Get();
+        if (take && !effectPictures.active)
+        {
+            const glm::vec3 position = cameras.GetActiveCamera()->GetPosition();
+            cameras.SetActiveCamera(Components::Camera::Mode::Free);
+            auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+            effectPictures = {.active = true,
+                              .wasPaused = Components::Playback::IsPaused(),
+                              .wasPosition = camera->GetPosition(),
+                              .wasForward = camera->GetForwardVector()};
+            // An effect the game ended on while its picture was taken is never played for one again: the one being
+            // played is kept in a file, and found there the next time, is added to those left out. Those that have
+            // a picture are left as they are, so taking them goes on where it stopped (Shift: all of them anew).
+            const auto folder = Thumbnails::GetFolder(EFFECT_PICTURES);
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            if (std::ifstream playing(folder / "_playing.txt"); playing)
+            {
+                std::string name;
+                std::getline(playing, name);
+                playing.close();
+                if (!name.empty())
+                {
+                    std::ofstream(folder / "_skip.txt", std::ios::app) << name << "\n";
+                    LOG_WARN("Effect library: the game ended while \"{}\" played for its picture; it is left out", name);
+                }
+                std::filesystem::remove(folder / "_playing.txt", error);
+            }
+            std::set<std::string> skipped;
+            {
+                std::ifstream skip(folder / "_skip.txt");
+                for (std::string name; std::getline(skip, name);)
+                    skipped.insert(name);
+            }
+            const bool anew = ImGui::GetIO().KeyShift;
+            for (const auto* name : shown)
+            {
+                const auto info = catalog.effectInfo.find(*name);
+                if ((info == catalog.effectInfo.end() || !ActorLogic::EffectLoops(info->second)) &&
+                    !skipped.contains(*name) && (anew || !Thumbnails::Exists(EFFECT_PICTURES, *name)))
+                    effectPictures.names.push_back(*name);
+            }
+            camera->GetPosition() = position + glm::vec3(0.0f, 0.0f, 250.0f);
+            if (effectPictures.wasPaused)
+                Components::Playback::TogglePaused();
+        }
+        if (effectPictures.active)
+        {
+            auto& job = effectPictures;
+            auto& camera = cameras.GetCamera(Components::Camera::Mode::Free);
+            if (job.index >= job.names.size())
+            {
+                Toasts::Show(std::format("{} pictures taken", job.taken));
+                LOG_INFO("Effect library: {} pictures taken of {} effects", job.taken, job.names.size());
+                camera->GetPosition() = job.wasPosition;
+                camera->SetForwardVector(job.wasForward);
+                if (job.wasPaused && !Components::Playback::IsPaused())
+                    Components::Playback::TogglePaused();
+                std::error_code error;
+                std::filesystem::remove(Thumbnails::GetFolder(EFFECT_PICTURES) / "_playing.txt", error);
+                job = {};
+            }
+            else
+            {
+                const auto& name = job.names[job.index];
+                // (small ones from near, large ones from far, by the folder they are in)
+                const auto distance = name.starts_with("muzzleflashes/") || name.starts_with("impacts/") ||
+                                              name.starts_with("shellejects/")
+                                          ? 70.0f
+                                      : name.starts_with("explosions/") || name.starts_with("smoke/") ||
+                                              name.starts_with("fire/")
+                                          ? 420.0f
+                                          : 200.0f;
+                const auto turn = glm::radians(static_cast<float>(job.index % 12) * 30.0f);
+                const auto forward = glm::normalize(glm::vec3(std::cos(turn), std::sin(turn), 0.8f));
+                camera->SetForwardVector(forward);
+                ++job.waited;
+                // (the camera has turned for a few frames, then it plays)
+                if (job.waited == 4)
+                {
+                    std::ofstream(Thumbnails::GetFolder(EFFECT_PICTURES) / "_playing.txt", std::ios::trunc) << name;
+                    Components::Props::RequestEffectShot({name, camera->GetPosition() + forward * distance});
+                    job.played = ImGui::GetTime();
+                }
+                constexpr std::array MOMENTS{0.06, 0.2, 0.45, 0.8};
+                if (job.waited > 4 && ImGui::GetTime() - job.played >= MOMENTS[job.frame])
+                {
+                    const bool done = Thumbnails::CaptureFrame(EFFECT_PICTURES, name, job.frame, EFFECT_FRAMES, 0.78f);
+                    if (!done || ++job.frame >= EFFECT_FRAMES)
+                    {
+                        job.taken += done ? 1 : 0;
+                        job.frame = job.waited = 0;
+                        ++job.index;
+                    }
+                }
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu of %zu...", std::min(job.index + 1, job.names.size()), job.names.size());
+        }
+        ImGui::SameLine();
 
         ImGui::BeginDisabled(highlighted.empty());
         if (ImGui::Button(use))
@@ -1672,7 +1794,7 @@ namespace IWXMVM::UI
         ImGui::EndDisabled();
         ImGuiEx::Keyframeable::Record("effects.use");
         ImGui::SameLine();
-        ImGui::TextDisabled("Double-click places it; " ICON_FA_STAR " keeps one in Favorites");
+        ImGui::TextDisabled("Double-click places it; right-click keeps one in Favorites");
         ImGui::EndGroup();
         if (chosen)
             ImGui::CloseCurrentPopup();
@@ -8215,6 +8337,8 @@ namespace IWXMVM::UI
     void ActorsMenu::RenderEffectBrowser()
     {
         constexpr auto EFFECT_BROWSER_POPUP = "##effectBrowser";
+        if (std::exchange(effectLibraryRequested, false))
+            openEffectBrowser = true;
         if (openEffectBrowser)
         {
             ImGui::OpenPopup(EFFECT_BROWSER_POPUP);

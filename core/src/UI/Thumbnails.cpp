@@ -16,7 +16,13 @@ namespace IWXMVM::UI::Thumbnails
         {
             ImTextureID texture = nullptr;
             bool missing = false;  // looked for, and there is no file
+            int used = 0;          // the UI's frame it was last asked for in
         };
+        // how many are kept as textures at most before those not shown lately are let go (a strip of an animation is
+        // a megabyte, and the game has a 32-bit address space)
+        constexpr std::size_t MAX_LOADED = 160;
+        constexpr int UNUSED_FRAMES = 90;
+        int sweptIn = 0;
         std::map<std::string, Entry> entries;
         // the UI's start the textures were made in (a device made again takes its textures with it)
         std::uint32_t madeIn = 0;
@@ -68,6 +74,21 @@ namespace IWXMVM::UI::Thumbnails
                 Renderer::ReleaseTexture(each.second);
                 return true;
             });
+            // once a frame: with many loaded, those no library has shown for a while are let go (they load again
+            // from their files when shown)
+            if (sweptIn != frame)
+            {
+                sweptIn = frame;
+                const auto loaded = static_cast<std::size_t>(
+                    std::ranges::count_if(entries, [](const auto& each) { return each.second.texture != nullptr; }));
+                if (loaded > MAX_LOADED)
+                    for (auto& [key, entry] : entries)
+                        if (entry.texture && entry.used + UNUSED_FRAMES < frame)
+                        {
+                            retired.emplace_back(frame, entry.texture);
+                            entry.texture = nullptr;
+                        }
+            }
         }
     }  // namespace
 
@@ -75,6 +96,7 @@ namespace IWXMVM::UI::Thumbnails
     {
         CheckDevice();
         auto& entry = entries[Key(kind, id)];
+        entry.used = ImGui::GetFrameCount();
         if (entry.texture || entry.missing)
             return entry.texture;
         std::ifstream file(GetPath(kind, id), std::ios::binary);
@@ -102,6 +124,17 @@ namespace IWXMVM::UI::Thumbnails
         return Get(kind, id) != nullptr;
     }
 
+    bool Exists(std::string_view kind, std::string_view id)
+    {
+        std::error_code error;
+        return std::filesystem::exists(GetPath(kind, id), error);
+    }
+
+    std::filesystem::path GetFolder(std::string_view kind)
+    {
+        return PathUtils::GetModPath() / "thumbs" / kind;
+    }
+
     namespace
     {
         // the strip being put together (CaptureFrame), and what it is of
@@ -118,7 +151,7 @@ namespace IWXMVM::UI::Thumbnails
         }
     }  // namespace
 
-    bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames)
+    bool CaptureFrame(std::string_view kind, std::string_view id, int frame, int frames, float part)
     {
         if (Renderer::GetApi() != Types::GraphicsApi::D3D9 || frame < 0 || frame >= frames)
             return false;
@@ -130,7 +163,8 @@ namespace IWXMVM::UI::Thumbnails
             return false;
         D3DSURFACE_DESC description{};
         backBuffer->GetDesc(&description);
-        const auto side = static_cast<LONG>(std::min(description.Width, description.Height));
+        const auto side = static_cast<LONG>(static_cast<float>(std::min(description.Width, description.Height)) *
+                                            std::clamp(part, 0.1f, 1.0f));
         const auto left = (static_cast<LONG>(description.Width) - side) / 2;
         const auto top = (static_cast<LONG>(description.Height) - side) / 2;
         const RECT source{left, top, left + side, top + side};
