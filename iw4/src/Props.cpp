@@ -1383,6 +1383,63 @@ namespace IWXMVM::IW4::Props
                 failed.clear();
             }
 
+            // A gun's world model has every part it can be fitted with in it (the heartbeat sensor, the sights, the
+            // silencer...), each on a bone of its own, and the game hides those a weapon isn't fitted with (its weapon
+            // file's hideTags). An actor's gun is the model alone, so they all showed (the heartbeat sensor, seen
+            // 2026-11-26): the bones of the parts are hidden in the model object, as the game hides them
+            // (DObj::hidePartBits, a bit a bone from the highest of each 32).
+            constexpr std::size_t XMODEL_BONE_NAMES = 0x24;  // unsigned short* (script strings), XModel::boneNames
+            constexpr std::size_t DOBJ_HIDE_PART_BITS = 0x80;  // unsigned int[6]
+            constexpr std::uintptr_t SL_CONVERT_TO_STRING = 0x4EC1D0;  // const char*(unsigned short), IW4x's address
+            constexpr std::array HIDDEN_GUN_PARTS{std::string_view("heartbeat")};
+            using DObjGetBoneIndex_t = std::int32_t(__cdecl*)(const void* dobj, std::uint32_t name, std::uint8_t* index);
+
+            void HideGunParts(const Types::Actor& actor, const Built& slot, const std::vector<DObjModel_s>& parts)
+            {
+                if (!slot.obj)
+                    return;
+                CrashLog::SetNote("actors: hiding the parts a gun isn't fitted with");
+                static std::set<std::string> listed;
+                const auto bits = reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::uintptr_t>(slot.obj) +
+                                                                    DOBJ_HIDE_PART_BITS);
+                for (std::size_t part = actor.models.size(); part < parts.size(); ++part)
+                {
+                    const auto model = reinterpret_cast<const std::uint8_t*>(parts[part].model);
+                    const auto modelName = *reinterpret_cast<const char* const*>(model);
+                    if (!modelName || !std::string_view(modelName).starts_with("weapon_"))
+                        continue;
+                    const auto count = model[XMODEL_NUM_BONES];
+                    const auto names = *reinterpret_cast<const std::uint16_t* const*>(model + XMODEL_BONE_NAMES);
+                    if (!names)
+                        continue;
+                    std::string all, hidden;
+                    for (std::size_t i = 0; i < count; ++i)
+                    {
+                        const auto text = names[i] ? reinterpret_cast<const char*(__cdecl*)(std::uint32_t)>(
+                                                         SL_CONVERT_TO_STRING)(names[i])
+                                                   : nullptr;
+                        if (!text)
+                            continue;
+                        const std::string_view name(text);
+                        all += std::string(name) + " ";
+                        if (std::ranges::none_of(HIDDEN_GUN_PARTS,
+                                                 [&](std::string_view word) { return name.find(word) != std::string_view::npos; }))
+                            continue;
+                        std::uint8_t bone = 254;
+                        if (reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, names[i], &bone) &&
+                            bone < 192)
+                        {
+                            bits[bone >> 5] |= 0x80000000u >> (bone & 31);
+                            hidden += std::format("{} (bone {}) ", name, bone);
+                        }
+                    }
+                    if (listed.insert(modelName).second)
+                        LOG_INFO("IW4 actors: the gun \"{}\" has the bones: {}; hidden on \"{}\": {}", modelName, all,
+                                 actor.name, hidden.empty() ? "none" : hidden);
+                }
+                CrashLog::SetNote("a demo plays");
+            }
+
             bool Build(const Types::Actor& actor, Built& slot)
             {
                 slot.models = actor.models;
@@ -1463,6 +1520,7 @@ namespace IWXMVM::IW4::Props
                 }
                 slot.handle = *handle;
                 released = false;
+                HideGunParts(actor, slot, parts);
                 LOG_INFO("IW4 actors: \"{}\" built as the game's entity {}: {} model(s), {} bones, {} animation(s)",
                          actor.name, slot.handle, parts.size(), bones, slot.animations.size());
                 return true;
