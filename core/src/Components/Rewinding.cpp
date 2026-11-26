@@ -66,7 +66,11 @@ namespace IWXMVM::Components::Rewinding
 
     void RestoreOldGamestate(auto wouldReadDemoFooter)
     {
-        if (initialGamestate == nullptr || latestRewindTo > 0)
+        if (initialGamestate == nullptr)
+            return;
+        // (a skip forward under way that runs into the demo's end is caught like playing into it: the timeline's end
+        // can be past the demo's, and reading on would end the demo and drop the game to its menu, seen 2026-11-26)
+        if (latestRewindTo > 0 && !(wouldReadDemoFooter && rewindTo.load() == SKIPPING_FORWARD))
             return;
 
         if (wouldReadDemoFooter)

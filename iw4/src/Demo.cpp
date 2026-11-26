@@ -193,7 +193,22 @@ namespace IWXMVM::IW4::Demo
         const bool playing = Structures::GetClientConnection()->demoplaying != 0;
         if (playing && !wasPlaying)
         {
-            // a demo the command hook didn't see start: one that played already as the mod was loaded
+            // a demo the command hook didn't see start: one that played already as the mod was loaded. Core doesn't
+            // read such a one, so it couldn't be rewound, its ticks would count from where the mod came to it, and
+            // going to its end would end it: it is played again from its start, once, as its "demo" command did
+            // (seen 2026-11-26: no rewinding, and a skip towards the timeline's end dropped out to the menu)
+            static std::string restarted;
+            if (const auto demoName = GetGameDemoName();
+                restarted != demoName && !demoName.empty() && !FindFile(demoName).empty() &&
+                demoName.find_first_of("\"\n\r;") == std::string::npos)
+            {
+                restarted = demoName;
+                LOG_WARN("IW4 demo: \"{}\" was playing already when the mod came to it: playing it again from its "
+                         "start, so it can be rewound",
+                         demoName);
+                Functions::Cbuf_AddText(std::format("demo \"{}\"", demoName));
+                return;
+            }
             Events::Invoke(EventType::PreDemoLoad);
             OnStarted(false);
             Events::Invoke(EventType::PostDemoLoad);
