@@ -2311,6 +2311,57 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
+            // (for posing an actor from outside the game: "probe" says where the selected actor and the camera are and
+            // how high the ground is ahead of the actor; "place <x> <y> <z> <yaw> <1 on the ground, 0 not>" puts it
+            // there; "pose <bone> <x> <y> <z>" turns a bone of it, "pose clear" none)
+            if (body == "probe" || body.starts_with("place ") || body.starts_with("pose "))
+            {
+                const auto selected = Components::Actors::GetSelected();
+                auto actor = selected ? Components::Actors::GetActor(*selected) : std::nullopt;
+                if (!actor)
+                    return;
+                if (body == "probe")
+                {
+                    const auto refdef = Structures::GetRefdef();
+                    LOG_INFO("IW4 probe: actor at {:.1f} {:.1f} {:.1f} yaw {:.1f}; camera at {:.1f} {:.1f} {:.1f} looking "
+                             "{:.2f} {:.2f} {:.2f}",
+                             actor->position.x, actor->position.y, actor->position.z, actor->yaw, refdef->view.org[0],
+                             refdef->view.org[1], refdef->view.org[2], refdef->view.axis[0][0], refdef->view.axis[0][1],
+                             refdef->view.axis[0][2]);
+                    for (int turn = -90; turn <= 180; turn += 90)
+                    {
+                        const auto angle = glm::radians(actor->yaw + static_cast<float>(turn));
+                        const glm::vec3 ahead(std::cos(angle), std::sin(angle), 0.0f);
+                        std::string heights;
+                        for (int step = 0; step <= 120; step += 6)
+                        {
+                            const auto over = actor->position + ahead * static_cast<float>(step) + glm::vec3(0, 0, 30);
+                            heights += std::format(" {}:{:.0f}", step, Trace(over, over - glm::vec3(0, 0, 400)).point.z);
+                        }
+                        LOG_INFO("IW4 probe: ground {} degrees from its front:{}", turn, heights);
+                    }
+                    return;
+                }
+                std::istringstream words(body.substr(body.find(' ') + 1));
+                if (body.starts_with("place "))
+                {
+                    int ground = 1;
+                    words >> actor->position.x >> actor->position.y >> actor->position.z >> actor->yaw >> ground;
+                    actor->followGround = ground != 0;
+                }
+                else
+                {
+                    std::string bone;
+                    glm::vec3 angles{};
+                    words >> bone >> angles.x >> angles.y >> angles.z;
+                    std::erase_if(actor->pose, [&](const auto& each) { return bone == "clear" || each.bone == bone; });
+                    if (bone != "clear" && glm::length(angles) > 0.001f)
+                        actor->pose.push_back({bone, {{0u, angles}}});
+                }
+                Components::Actors::Update(*actor, false, "Pose from outside");
+                LOG_INFO("IW4 actors: add-actor.txt: {}", body);
+                return;
+            }
             // ("run <command>" does one of the editor's commands, by its id: "run file.preferences")
             if (body.starts_with("run "))
             {
