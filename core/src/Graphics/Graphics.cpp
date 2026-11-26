@@ -1329,8 +1329,11 @@ namespace IWXMVM::GFX
             return;
         }
         auto placement = Components::Actors::EvaluatePlacement(actor, tick);
-        const auto scale = GetActorGizmoScale(placement.position);
-        const auto translate = glm::translate(placement.position);
+        // (at its waist, not its feet: one sat on a ledge has its feet's place inside the ledge, the gizmo hidden there)
+        const glm::vec3 lift(0.0f, 0.0f, 36.0f);
+        auto middle = placement.position + lift;
+        const auto scale = GetActorGizmoScale(middle);
+        const auto translate = glm::translate(middle);
         const auto rotate = glm::eulerAngleZYX(glm::radians(placement.yaw), 0.0f, 0.0f);
         const bool point = actor.light && actor.light->kind == Types::LightKind::Point;
         // (one on a path turns its whole path around where it stands)
@@ -1342,11 +1345,13 @@ namespace IWXMVM::GFX
         }
         else
         {
-            DrawTranslationGizmo(placement.position, translate,
+            DrawTranslationGizmo(middle, translate,
                                  gizmoMode == GizmoMode::TranslateLocal ? rotate : glm::identity<glm::mat4>(), scale);
+            placement.position = middle - lift;
         }
         const auto before = Components::Actors::EvaluatePlacement(actor, tick);
-        if (placement.position != before.position || placement.yaw != before.yaw)
+        // (only what the gizmo changed: the lift there and back isn't a move of its own)
+        if (glm::distance(placement.position, before.position) > 0.001f || placement.yaw != before.yaw)
             Components::Actors::ApplyPlacement(actor, tick, placement.position, placement.yaw);
     }
 
@@ -1833,6 +1838,20 @@ namespace IWXMVM::GFX
         {
             const auto actorTick = Components::Playback::GetActorTick();
             const bool onActors = UI::UIManager::Get().IsShown(UI::Page::Actors);
+            // (one newly selected in the list gets its gizmo as one clicked in the view does: the whole model can be
+            // moved and turned from either; asked for 2026-11-26)
+            {
+                static std::optional<std::uint32_t> selectedBefore;
+                if (selectedActor != selectedBefore)
+                {
+                    selectedBefore = selectedActor;
+                    if (onActors && selectedActor && !heldAxis)
+                    {
+                        viewPickedActor = *selectedActor;
+                        gizmoTarget = GizmoTarget::Actor;
+                    }
+                }
+            }
             const auto hovered = !lightClicked && !heldAxis && !objectHoveredThisFrame ? PickActor(actorTick)
                                                                                          : std::nullopt;
             const auto ringAt = [&](glm::vec3 feet, glm::vec3 color) {
@@ -2386,6 +2405,9 @@ namespace IWXMVM::GFX
             {
                 seenActor = selected;
                 seenWaypoint = waypoint;
+                // (one selected in the list gets its gizmo as one clicked in the view does: asked for 2026-11-26)
+                if (selected && !heldAxis)
+                    gizmoTarget = GizmoTarget::Actor;
                 if (selected)
                     FocusActor();
             }
