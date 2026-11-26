@@ -91,8 +91,11 @@ namespace IWXMVM::GFX
     {
         staticIndexBuffer.Initialize(false);
         staticVertexBuffer.Initialize(false);
-        dynamicIndexBuffer.Initialize(true);
-        dynamicVertexBuffer.Initialize(true);
+        // (not kept locked: what is written into a buffer that stays locked only reaches the card when it is
+        // unlocked, which DXVK holds to, so none of the lines showed there, IW4 2026-11-26; each mesh added is locked
+        // in, written and unlocked)
+        dynamicIndexBuffer.Initialize(false);
+        dynamicVertexBuffer.Initialize(false);
     }
 
     void BufferManager::Uninitialize()
