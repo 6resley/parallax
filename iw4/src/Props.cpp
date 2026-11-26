@@ -1261,8 +1261,6 @@ namespace IWXMVM::IW4::Props
             // rifles the game has loaded). A prop's offset and turn from its tag aren't applied yet.
             using Attachment = std::pair<std::string, std::string>;  // model, tag
             constexpr const char* GUN_TAG = "tag_weapon_right";
-            constexpr const char* DEFAULT_GUNS[] = {"weapon_m4", "weapon_m4_carbine", "weapon_m16", "weapon_scar_h",
-                                                   "weapon_ak47_tactical", "weapon_ak47_classic", "weapon_famas"};
 
             // The guns' camos, as the game names its world models of them (weapon_m4_arctic); the first is none
             struct Camo
@@ -1347,9 +1345,8 @@ namespace IWXMVM::IW4::Props
                             painted != models.end())
                             gun = painted->first;
                 }
-                for (const auto candidate : DEFAULT_GUNS)
-                    if (gun.empty() && models.contains(candidate))
-                        gun = candidate;
+                // (an actor with no weapon chosen holds none: it was given an M4 all the same before, also after its
+                // weapon was taken away, 2026-11-26)
                 if (!gun.empty())
                     attachments.emplace_back(gun, GUN_TAG);
                 return attachments;
