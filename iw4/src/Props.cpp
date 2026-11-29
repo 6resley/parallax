@@ -1944,7 +1944,11 @@ namespace IWXMVM::IW4::Props
                 if (!Addresses::CG_SpawnTracer)
                     return 0;
                 std::int32_t any = 0;
+#ifdef _WIN64
+                constexpr std::size_t TRACER_TYPE = 0x788;  // (as CG_SpawnTracer reads it there)
+#else
                 constexpr std::size_t TRACER_TYPE = 0x5C0;  // in the game's WeaponDef
+#endif
                 // (through the game's own BG_GetWeaponDef: IW4x moves the table it reads to one of its own)
                 using BG_GetWeaponDef_t = const std::uint8_t*(__cdecl*)(std::int32_t index);
                 const auto get = reinterpret_cast<BG_GetWeaponDef_t>(Addresses::BG_GetWeaponDef);

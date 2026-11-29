@@ -334,8 +334,11 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t CG_PlayBoltedEffect = 0x1400AF2A0;
     constexpr std::uintptr_t FX_PlayOrientedEffect = 0x140158630;
     constexpr std::uintptr_t GfxWorldPtr = 0x148CCA620;  // (gameWorld upstream, by the 32-bit address: not checked)
-    // (not found in the 64-bit game yet: an actor's shots draw no tracer there)
-    constexpr std::uintptr_t CG_SpawnTracer = 0;
+    // void CG_SpawnTracer(int localClientNum, const float* start, const float* end, centity_s* shooter, int
+    // weaponIndex), as the 32-bit game's. Found on 2026-11-29 from the tracer_explosiveOverride dvar (0x1406BAF78),
+    // which a later piece of it reads: it asks BG_GetWeaponDef for the weapon, takes the tracer at 0x788 of it (the
+    // default one at 0x140469238 for none) and compares the shooter's number (centity + 0xE8) with the player's.
+    constexpr std::uintptr_t CG_SpawnTracer = 0x14024DB50;
     constexpr std::uintptr_t BG_GetWeaponDef = 0x14009C880;
     constexpr std::uintptr_t CgTime = 0x140474820 + 0x6A780;  // cg.time
     // Read from the executable on 2026-11-29. Com_PickSoundAlias finds the sound by its name (DB_FindXAssetHeader
