@@ -680,6 +680,17 @@ namespace IWXMVM::IW4::Hooks
         view.org[0] = position[0];
         view.org[1] = position[1];
         view.org[2] = position[2];
+#ifdef _WIN64
+        // (the 64-bit game's view offset, which it had on its own view's origin: see CG_AfterViewBuilt_Hook. It was
+        // written there from the camera's place a moment ago, which is still this one unless the campath moved it.)
+        if (Addresses::LodOrigin)
+        {
+            const auto taken = reinterpret_cast<const float*>(Addresses::LodOrigin);
+            refdef->viewOffset[0] = taken[0];
+            refdef->viewOffset[1] = taken[1];
+            refdef->viewOffset[2] = taken[2];
+        }
+#endif
 
         const auto axis = MathUtils::AnglesToAxis(rotation);
         for (int row = 0; row < 3; row++)
@@ -715,8 +726,12 @@ namespace IWXMVM::IW4::Hooks
 
     void __cdecl CG_AfterViewBuilt_Hook(void* refdef, std::int32_t unknown)
     {
-        // What the models' detail is measured from is taken here, before the frame's view is built: the editor's
-        // camera's place of the frame before, as on the 32-bit game (DetailOrigin)
+        // The view's offset is where the renderer takes the frame to be drawn about: the bones of every animated
+        // model are kept about it, and it is what the models' detail is measured from. The game has it on its own
+        // view's origin; with the editor's camera elsewhere it goes there too, here (before the renderer takes it) and
+        // again once the view is built (AfterCalcViewValues), so that every skeleton of the frame is worked out about
+        // the one the frame is drawn about. Left on the game's own, the player's model came out stretched to the
+        // camera; set here alone, the placed characters weren't drawn where they stood (2026-11-29).
         if (refdef == Structures::GetRefdef() && Demo::IsActive())
         {
             auto& camera = Components::CameraManager::Get().GetActiveCamera();

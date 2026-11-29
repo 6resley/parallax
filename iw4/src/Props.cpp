@@ -44,7 +44,12 @@ namespace IWXMVM::IW4::Props
         // In an XModel: its radius (a float), then its box's middle and half its size (three floats each). From the
         // layout of IW4's XModel as it is commonly documented, not checked against the game's code: only read, and
         // only for the prop library's pictures, where numbers that can't be right are left out
+#ifdef _WIN64
+        // (the 64-bit game's layouts are the IW4x client's own, from its Structs.hpp at r5444)
+        constexpr std::size_t XMODEL_RADIUS = 0x160;
+#else
         constexpr std::size_t XMODEL_RADIUS = 0x104;
+#endif
         using DB_EnumXAssets_t = void(__cdecl*)(std::int32_t type, void(__cdecl*)(XAssetHeader, void*), void* userdata,
                                                 bool overrides);
 
@@ -55,7 +60,7 @@ namespace IWXMVM::IW4::Props
             std::uint16_t boneName;
             bool ignoreCollision;
         };
-        static_assert(sizeof(DObjModel_s) == 8);
+        static_assert(sizeof(DObjModel_s) == sizeof(void*) * 2);
         using Com_ClientDObjCreate_t = DObj*(__cdecl*)(DObjModel_s* models, std::uint16_t numModels, void* tree,
                                                        std::int32_t handle, std::int32_t localClientNum);
         using Com_SafeClientDObjFree_t = void(__cdecl*)(std::int32_t handle, std::int32_t localClientNum);
@@ -72,12 +77,21 @@ namespace IWXMVM::IW4::Props
             std::int32_t ragdollHandle;
             std::int32_t killcamRagdollHandle;
             std::int32_t physObjId;
+#ifdef _WIN64
+            std::uint8_t more[8];  // (its place is 8 bytes further on in the 64-bit game)
+#endif
             float origin[3];
             float angles[3];
         };
+#ifdef _WIN64
+        static_assert(offsetof(cpose_t, origin) == 0x20 && offsetof(cpose_t, angles) == 0x2C);
+        constexpr std::size_t CENTITY_SIZE = 0x220;        // cgEntity_s
+        constexpr std::size_t CENTITY_NEXT_VALID = 0x1E8;  // centity_s::nextValid
+#else
         static_assert(offsetof(cpose_t, origin) == 0x18 && offsetof(cpose_t, angles) == 0x24);
         constexpr std::size_t CENTITY_SIZE = 0x204;
         constexpr std::size_t CENTITY_NEXT_VALID = 0x1DC;
+#endif
 
         using R_AddDObjToScene_t = void(__cdecl*)(DObj* obj, cpose_t* pose, std::uint32_t entnum,
                                                   std::uint32_t renderFxFlags, float* lightingOrigin,
@@ -147,7 +161,27 @@ namespace IWXMVM::IW4::Props
         using R_LinkDObjEntity_t = void(__cdecl*)(std::int32_t localClientNum, std::uint32_t entnum,
                                                   const float* origin, float radius);
         using R_UnlinkEntity_t = void(__cdecl*)(std::int32_t localClientNum, std::uint32_t entnum);
+#ifdef _WIN64
+        constexpr std::size_t DOBJ_RADIUS = 0x88;
+        constexpr std::size_t DOBJ_NUM_BONES = 0xE;
+#else
         constexpr std::size_t DOBJ_RADIUS = 0x7C;
+        constexpr std::size_t DOBJ_NUM_BONES = 0xA;
+#endif
+
+        // An entity put in the map's visibility cells around a point: the 32-bit game takes the point and a radius,
+        // the 64-bit one a box (its middle and half its size)
+        void LinkEntity(std::int32_t handle, const float* origin, float radius)
+        {
+#ifdef _WIN64
+            const float bounds[6] = {origin[0], origin[1], origin[2], radius, radius, radius};
+            reinterpret_cast<void(__cdecl*)(std::int32_t, std::uint32_t, const float*)>(Addresses::R_LinkDObjEntity)(
+                0, static_cast<std::uint32_t>(handle), bounds);
+#else
+            reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, static_cast<std::uint32_t>(handle),
+                                                                              origin, radius);
+#endif
+        }
         constexpr float LINK_RADIUS_MARGIN = 16.0f;
         // by actor; 0 is the browser's preview
         std::map<std::uint32_t, Drawn> drawn;
@@ -166,6 +200,12 @@ namespace IWXMVM::IW4::Props
             if (supported)
                 return *supported;
             supported = true;
+#ifdef _WIN64
+            // (the 64-bit game's functions aren't compared byte for byte: IW4x's own hooks on them differ from build
+            // to build, and Binary::Check has said which executable this is)
+            LOG_INFO("IW4 props: the 64-bit game's model functions are taken as they are");
+            return *supported;
+#endif
             for (const auto& prologue : PROLOGUES)
             {
                 if (std::memcmp(reinterpret_cast<const void*>(prologue.address), prologue.bytes.data(),
@@ -300,6 +340,9 @@ namespace IWXMVM::IW4::Props
 
             void Update()
             {
+                // (the map's own parts are found in the 32-bit game's GfxWorld alone so far)
+                if (!Addresses::Ported::WorldPass)
+                    return;
                 const auto world = World();
                 if (!world || !WantsWorldHidden())
                     return ShowWorld();
@@ -537,7 +580,7 @@ namespace IWXMVM::IW4::Props
                 if (!prop.linkedAt)
                     LOG_DEBUG("IW4 props: \"{}\" linked at {:.0f} {:.0f} {:.0f}, radius {:.0f}", name, point.x, point.y,
                               point.z, radius);
-                reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, prop.handle, pose->origin, radius);
+                LinkEntity(prop.handle, pose->origin, radius);
                 prop.linkedAt = point;
             }
             const auto lit = light.value_or(point + glm::vec3(0.0f, 0.0f, 32.0f));
@@ -747,8 +790,13 @@ namespace IWXMVM::IW4::Props
                 std::uint32_t indexCount;
                 float framerate;
             };
+#ifdef _WIN64
+            static_assert(offsetof(XAnimParts, numframes) == 0x12 && offsetof(XAnimParts, flags) == 0x14 &&
+                          offsetof(XAnimParts, framerate) == 0x2C);
+#else
             static_assert(offsetof(XAnimParts, numframes) == 0xE && offsetof(XAnimParts, flags) == 0x10 &&
                           offsetof(XAnimParts, framerate) == 0x28);
+#endif
 
             struct XAnimEntry
             {
@@ -769,7 +817,9 @@ namespace IWXMVM::IW4::Props
                 std::uint32_t size;
                 XAnimEntry entries[2];
             };
-            static_assert(sizeof(XAnimEntry) == 8 && sizeof(XAnims) == 20);
+            // (the 64-bit game's: 0x10 an entry after 8 bytes, as its XAnimCreateAnims allots them, 0x1402AFFB0)
+            static_assert(sizeof(XAnimEntry) == sizeof(void*) * 2 &&
+                          sizeof(XAnims) == (sizeof(void*) == 8 ? 40 : 20));
 
             using XAnimCreateTree_t = void*(__cdecl*)(XAnims* anims, void*(__cdecl* alloc)(std::int32_t));
             using XAnimFreeTree_t = void(__cdecl*)(void* tree, void(__cdecl* free)(void*, std::int32_t));
@@ -949,7 +999,7 @@ namespace IWXMVM::IW4::Props
                     anims = nullptr;
                     return;
                 }
-                const auto bones = reinterpret_cast<std::uint8_t*>(obj)[0xA];
+                const auto bones = reinterpret_cast<std::uint8_t*>(obj)[DOBJ_NUM_BONES];
                 LOG_INFO("IW4 actor self-test: model object at {} with {} bones, at {:.0f} {:.0f} {:.0f} ({:.0f} units "
                          "from the camera)",
                          static_cast<void*>(obj), bones, point.x, point.y, point.z, glm::distance(origin, point));
@@ -964,7 +1014,7 @@ namespace IWXMVM::IW4::Props
                 CrashLog::SetNote("actor self-test: linking into the visibility cells");
                 const auto radius =
                     *reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(obj) + DOBJ_RADIUS) + LINK_RADIUS_MARGIN;
-                reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, HANDLE, pose->origin, radius);
+                LinkEntity(HANDLE, pose->origin, radius);
                 LOG_INFO("IW4 actor self-test: animation started, linked with radius {:.0f}", radius);
                 active = true;
                 startedAt = GetTickCount();
@@ -1168,7 +1218,11 @@ namespace IWXMVM::IW4::Props
             using ActorTest::XAnimEntry;
             using ActorTest::XAnimParts;
             constexpr const char* IDLE = "pb_stand_alert";
+#ifdef _WIN64
+            constexpr std::size_t XMODEL_NUM_BONES = 8;
+#else
             constexpr std::size_t XMODEL_NUM_BONES = 4;
+#endif
             constexpr std::size_t MAX_ACTORS_DRAWN = 24;
             constexpr std::size_t MAX_ANIMATIONS = 96;
             using SL_FindString_t = std::uint32_t(__cdecl*)(const char* name);
@@ -1203,7 +1257,12 @@ namespace IWXMVM::IW4::Props
             // for an animation without one, or with a single key.
             std::optional<glm::vec2> MeasureMotion(const ActorTest::XAnimParts* parts)
             {
-                constexpr std::size_t DELTA_PART = 0x54;
+#ifdef _WIN64
+                // (XAnimParts::deltaPart; in its XAnimPartTrans the box's size is at 0x14 and the keys' pointer at 0x20)
+                constexpr std::size_t DELTA_PART = 0x80, TRANS_SCALE = 0x14, TRANS_FRAMES = 0x20;
+#else
+                constexpr std::size_t DELTA_PART = 0x54, TRANS_SCALE = 0x10, TRANS_FRAMES = 0x1C;
+#endif
                 const auto deltaPart = *reinterpret_cast<const std::uint8_t* const*>(
                     reinterpret_cast<const std::uint8_t*>(parts) + DELTA_PART);
                 if (!deltaPart)
@@ -1215,8 +1274,8 @@ namespace IWXMVM::IW4::Props
                 const bool bytes = trans[2] != 0;
                 if (size == 0)
                     return std::nullopt;
-                const auto scale = reinterpret_cast<const float*>(trans + 0x10);
-                const auto frames = *reinterpret_cast<const std::uint8_t* const*>(trans + 0x1C);
+                const auto scale = reinterpret_cast<const float*>(trans + TRANS_SCALE);
+                const auto frames = *reinterpret_cast<const std::uint8_t* const*>(trans + TRANS_FRAMES);
                 if (!frames)
                     return std::nullopt;
                 const auto key = [&](std::size_t index, int axis) {
@@ -1388,9 +1447,14 @@ namespace IWXMVM::IW4::Props
             // file's hideTags). An actor's gun is the model alone, so they all showed (the heartbeat sensor, seen
             // 2026-11-26): the bones of the parts are hidden in the model object, as the game hides them
             // (DObj::hidePartBits, a bit a bone from the highest of each 32).
+#ifdef _WIN64
+            constexpr std::size_t XMODEL_BONE_NAMES = 0x28;
+            constexpr std::size_t DOBJ_HIDE_PART_BITS = 0x8C;
+#else
             constexpr std::size_t XMODEL_BONE_NAMES = 0x24;  // unsigned short* (script strings), XModel::boneNames
             constexpr std::size_t DOBJ_HIDE_PART_BITS = 0x80;  // unsigned int[6]
-            constexpr std::uintptr_t SL_CONVERT_TO_STRING = 0x4EC1D0;  // const char*(unsigned short), IW4x's address
+#endif
+            constexpr std::uintptr_t SL_CONVERT_TO_STRING = Addresses::SL_ConvertToString;
             constexpr std::array HIDDEN_GUN_PARTS{std::string_view("heartbeat")};
             using DObjGetBoneIndex_t = std::int32_t(__cdecl*)(const void* dobj, std::uint32_t name, std::uint8_t* index);
 
@@ -1492,7 +1556,7 @@ namespace IWXMVM::IW4::Props
                 {
                     const auto count = slot.animations.size();
                     slot.anims = static_cast<XAnimsHeader*>(
-                        std::calloc(1, sizeof(std::uint32_t) + sizeof(XAnimEntry) * (count + 1)));
+                        std::calloc(1, offsetof(XAnimsHeader, entries) + sizeof(XAnimEntry) * (count + 1)));
                     slot.anims->size = static_cast<std::uint32_t>(count + 1);
                     slot.anims->entries[0].numAnims = static_cast<std::uint16_t>(count);
                     slot.anims->entries[0].blend.children = 1;
@@ -1530,8 +1594,6 @@ namespace IWXMVM::IW4::Props
             // the game has the tag's bone now, moved along the bone's axes by the prop's offset and turned from them
             // by its angles. The bone is where the game's skeleton of the character has it.
             using DObjGetBoneIndex_t = std::int32_t(__cdecl*)(const void* dobj, std::uint32_t name, std::uint8_t* index);
-            using CG_DObjGetWorldBoneMatrix_t = bool(__cdecl*)(void* entity, void* dobj, std::int32_t boneIndex,
-                                                               float* axis, float* origin);
 
             void DrawLooseProps(const Types::Actor& actor, const Built& slot)
             {
@@ -1547,8 +1609,7 @@ namespace IWXMVM::IW4::Props
                         continue;
                     float axis[9]{}, origin[3]{};
                     CrashLog::SetNote("actors: finding the bone a prop is on");
-                    if (!reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
-                            Entity(slot.handle), slot.obj, bone, axis, origin))
+                    if (!Functions::GetWorldBoneMatrix(Entity(slot.handle), slot.obj, bone, axis, origin))
                         continue;
 
                     // (the bone's forward, left and up in the world; the prop's own, from its angles, along those)
@@ -1573,7 +1634,11 @@ namespace IWXMVM::IW4::Props
             // camera). So a bone is asked for first (which finishes it and the bones above it), then turned in place
             // about its own axes: every bone below it, worked out later in the frame for drawing, follows. Bones are
             // done from the root outwards, so a turned bone under a turned bone gets both.
+#ifdef _WIN64
+            constexpr std::size_t DOBJ_SKEL_MAT = 0x80;
+#else
             constexpr std::size_t DOBJ_SKEL_MAT = 0x78;  // DObjAnimMat* (0x20 each: quat x y z w, trans, weight)
+#endif
             void PoseBones(const Built& slot, const std::map<std::string, glm::vec3, std::less<>>& turns)
             {
                 if (turns.empty())
@@ -1592,8 +1657,7 @@ namespace IWXMVM::IW4::Props
                 {
                     float axis[9]{}, origin[3]{};
                     CrashLog::SetNote("actors: posing a bone");
-                    if (!reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
-                            Entity(slot.handle), slot.obj, bone, axis, origin))
+                    if (!Functions::GetWorldBoneMatrix(Entity(slot.handle), slot.obj, bone, axis, origin))
                         continue;
                     const auto mats = *reinterpret_cast<float**>(reinterpret_cast<std::uintptr_t>(slot.obj) + DOBJ_SKEL_MAT);
                     if (!mats)
@@ -1687,6 +1751,11 @@ namespace IWXMVM::IW4::Props
 
                 const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
                 const auto pose = reinterpret_cast<cpose_t*>(Entity(slot.handle));
+#ifdef _WIN64
+                // (the entity's own number, in its state: the 64-bit game's entities carry it, and a model object's
+                // skeleton may be asked for by it. Tried 2026-11-29 for the characters that weren't drawn.)
+                *reinterpret_cast<std::int32_t*>(Entity(slot.handle) + 0xE8) = slot.handle;
+#endif
                 for (int i = 0; i < 3; ++i)
                     pose->origin[i] = placement.position[i];
                 pose->angles[0] = 0.0f;
@@ -1706,7 +1775,7 @@ namespace IWXMVM::IW4::Props
                     const auto radius =
                         *reinterpret_cast<float*>(reinterpret_cast<std::uintptr_t>(slot.obj) + DOBJ_RADIUS) +
                         LINK_RADIUS_MARGIN;
-                    reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, slot.handle, pose->origin,
+                    LinkEntity(slot.handle, pose->origin,
                                                                                       radius);
                     slot.linkedAt = placement.position;
                 }
@@ -1771,6 +1840,9 @@ namespace IWXMVM::IW4::Props
             {
                 if (name.empty())
                     return;
+                // (the sounds' functions aren't found in the 64-bit game yet)
+                if (!Addresses::Com_PickSoundAlias || !Addresses::SND_PlaySoundAlias)
+                    return;
                 CrashLog::SetNote("actors: playing a sound");
                 const auto alias = reinterpret_cast<Com_PickSoundAlias_t>(Addresses::Com_PickSoundAlias)(name.c_str());
                 if (!alias)
@@ -1825,8 +1897,7 @@ namespace IWXMVM::IW4::Props
                 CrashLog::SetNote("actors: finding the bone an effect plays on");
                 const bool found =
                     reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, name, &bone) &&
-                    reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
-                        Entity(slot.handle), slot.obj, bone, axis, origin);
+                    Functions::GetWorldBoneMatrix(Entity(slot.handle), slot.obj, bone, axis, origin);
                 static int told = 0;
                 if (told < 4 && ++told)
                     LOG_DEBUG("IW4 actors: an effect on {}: {} ({:.0f} {:.0f} {:.0f}, forward {:.2f} {:.2f} {:.2f})", tag,
@@ -1847,7 +1918,11 @@ namespace IWXMVM::IW4::Props
             // one), and one of the map's bullet hit effects played where it lands, turned to the surface.
             using CG_SpawnTracer_t = void(__cdecl*)(std::int32_t localClientNum, const float* start, const float* end,
                                                     const std::uint8_t* shooter, std::int32_t weaponIndex);
+#ifdef _WIN64
+            constexpr std::size_t CENTITY_NUMBER = 0xE8;
+#else
             constexpr std::size_t CENTITY_NUMBER = 0xDC;  // the entity's number, which the game compares with the player's
+#endif
             std::optional<std::int32_t> tracerWeapon;  // (0: no weapon of the match has a tracer)
 
             std::int32_t FindTracerWeapon()
@@ -1855,6 +1930,9 @@ namespace IWXMVM::IW4::Props
                 if (tracerWeapon)
                     return *tracerWeapon;
                 tracerWeapon = 0;
+                // (CG_SpawnTracer isn't found in the 64-bit game yet: no tracers there)
+                if (!Addresses::CG_SpawnTracer)
+                    return 0;
                 std::int32_t any = 0;
                 constexpr std::size_t TRACER_TYPE = 0x5C0;  // in the game's WeaponDef
                 // (through the game's own BG_GetWeaponDef: IW4x moves the table it reads to one of its own)
@@ -1903,8 +1981,7 @@ namespace IWXMVM::IW4::Props
                 std::uint8_t bone = 254;
                 float axis[9]{}, origin[3]{};
                 if (name == 0 || !reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, name, &bone) ||
-                    !reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
-                        Entity(slot.handle), slot.obj, bone, axis, origin))
+                    !Functions::GetWorldBoneMatrix(Entity(slot.handle), slot.obj, bone, axis, origin))
                     return;
                 // (off its line by up to the event's spread in degrees, a degree where it has none: the same for the
                 // same shot, so a frame recorded twice is the same twice)

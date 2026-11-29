@@ -786,10 +786,17 @@ namespace IWXMVM::IW4
         // centity_s: cpose_t (0x6C), the state before (0x70), then the entity's state now (0x100) and whether it is
         // in the snapshot
         static constexpr std::size_t MAX_ENTITIES = 2048;
+#ifdef _WIN64
+        // (upstream's Structs.hpp for the 64-bit game: cgEntity_s is 0x220 bytes, its state now at 0xE8)
+        static constexpr std::uintptr_t ENTITY_SIZE = 0x220;
+        static constexpr std::uintptr_t ENTITY_STATE = 0xE8;
+#else
         static constexpr std::uintptr_t ENTITY_SIZE = 0x204;
-        static constexpr std::uintptr_t ENTITY_TYPE = 0xDC + 0x4;
-        static constexpr std::uintptr_t ENTITY_CLIENT_NUM = 0xDC + 0x94;
-        static constexpr std::uintptr_t ENTITY_NEXT_VALID = 0xDC + 0x100;
+        static constexpr std::uintptr_t ENTITY_STATE = 0xDC;
+#endif
+        static constexpr std::uintptr_t ENTITY_TYPE = ENTITY_STATE + 0x4;
+        static constexpr std::uintptr_t ENTITY_CLIENT_NUM = ENTITY_STATE + 0x94;
+        static constexpr std::uintptr_t ENTITY_NEXT_VALID = ENTITY_STATE + 0x100;
         static constexpr std::int32_t ET_PLAYER = 1;
         static constexpr std::int32_t ET_PLAYER_CORPSE = 2;
 
@@ -893,8 +900,8 @@ namespace IWXMVM::IW4
 
             float axis[9]{};
             float origin[3]{};
-            if (!reinterpret_cast<CG_DObjGetWorldBoneMatrix_t>(Addresses::CG_DObjGetWorldBoneMatrix)(
-                    reinterpret_cast<void*>(entity), dobj, boneIndex, axis, origin))
+            (void)sizeof(CG_DObjGetWorldBoneMatrix_t);
+            if (!Functions::GetWorldBoneMatrix(reinterpret_cast<void*>(entity), dobj, boneIndex, axis, origin))
                 return none;
 
             static bool told = false;

@@ -165,10 +165,7 @@
     <ClCompile Include="src\Demo.cpp" />
     <ClCompile Include="src\Entrypoint.cpp" />
     <ClCompile Include="src\Hooks.cpp" />
-    <ClCompile Include="src\Props.cpp">
-      <ExcludedFromBuild Condition="'$(Platform)'=='x64'">true</ExcludedFromBuild>
-    </ClCompile>
-    <ClCompile Include="src\PropsX64.cpp" />
+    <ClCompile Include="src\Props.cpp" />
     <ClCompile Include="src\SeekPicture.cpp" />
     <ClCompile Include="src\StdInclude.cpp">
       <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>

@@ -58,6 +58,7 @@ namespace IWXMVM::IW4::Addresses
     // movement, raw input's or not; returns whether the game wants the cursor kept in the middle of its window
     // (the 64-bit game's stand-ins for CG_CalcViewValues and Com_TimeScaleMsec: not hooked on this one)
     constexpr std::uintptr_t CG_AfterViewBuilt = 0;
+    constexpr std::uintptr_t LodOrigin = 0;
     constexpr std::uintptr_t CL_RunOncePerClientFrame = 0;
     constexpr std::uintptr_t CL_MouseEvent = 0x4D7C50;
     // void IN_MouseEvent(int buttons), cdecl (Game::IN_MouseEvent): the mouse buttons held now, as bits
@@ -97,6 +98,10 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t DObjGetBoneIndex = 0x504F20;
     // unsigned int SL_FindString(const char* name), cdecl (Game::SL_FindString): a name's script string, 0 for none
     constexpr std::uintptr_t SL_FindString = 0x434EE0;
+    // const char* SL_ConvertToString(unsigned short), cdecl (Game::SL_ConvertToString)
+    constexpr std::uintptr_t SL_ConvertToString = 0x4EC1D0;
+    // (the 64-bit game's stand-in for CG_DObjGetWorldBoneMatrix: not there on this one)
+    constexpr std::uintptr_t CG_DObjGetLocalBoneMatrix = 0;
     // bool CG_DObjGetWorldBoneMatrix(centity_s*, DObj*, int boneIndex, float* axis, float* origin), cdecl. Not in
     // the IW4x source: found by the byte pattern IWXMVM has for MW3's (one match), and its arguments read from its
     // code.
@@ -238,9 +243,13 @@ namespace IWXMVM::IW4::Addresses
     // 0x1400BF540 and 0x140024670 both run before the view is built, and the third person camera's place came out
     // over the editor's.)
     constexpr std::uintptr_t CG_CalcViewValues = 0x1400BD820;
-    // void(refdef_t* refdef, int): takes refdef.viewOffset as what the models' detail is measured from (it writes
-    // it to 0x148C871C8), before the view is built; its one caller is CG_DrawActiveFrame, at 0x1400B8369
+    // void(refdef_t* refdef, int): copies refdef.viewOffset to the three floats the models' detail is measured from
+    // (LodOrigin below), before the view is built; its one caller is CG_DrawActiveFrame, at 0x1400B8369. The view's
+    // offset itself is left alone: the bones of every animated model are kept about it (see
+    // Functions::GetWorldBoneMatrix), and with the editor's camera written into it the placed characters weren't
+    // drawn where they stood (2026-11-29).
     constexpr std::uintptr_t CG_AfterViewBuilt = 0x140024670;
+    constexpr std::uintptr_t LodOrigin = 0x148C871C8;
     // The 64-bit game has no Com_TimeScaleMsec of its own: it is worked into Com_Frame_Try_Block_Function
     // (0x1401F3E80, where com_timescale 0x141BD7908 and the timescale 0x141BD7978 are read). What that function then
     // gives the client the frame's milliseconds with is hooked in its place:
@@ -275,31 +284,50 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t DObjGetBoneIndex = 0x1402AA690;  // (CG_GetBoneIndex upstream, by the 32-bit address)
     constexpr std::uintptr_t SL_FindString = 0x14021FE40;
     constexpr std::uintptr_t SL_ConvertToString = 0x14021FB90;
+    // The 64-bit game has no CG_DObjGetWorldBoneMatrix of the 32-bit one's shape. What CG_DObjGetWorldTagPos
+    // (0x1400D4090, upstream's) calls after DObjGetBoneIndex is: const DObjAnimMat* (centity_s*, DObj*, int boneIndex),
+    // the bone's matrix (a quaternion, a place, a weight) about refdef.viewOffset, which that function adds to the
+    // place. The world matrix is made from it here (Functions::GetWorldBoneMatrix).
     constexpr std::uintptr_t CG_DObjGetWorldBoneMatrix = 0;
+    constexpr std::uintptr_t CG_DObjGetLocalBoneMatrix = 0x1400D3C60;
     constexpr std::uintptr_t Entities = 0x14059C9A0;  // cg_entitiesArray
 
-    constexpr std::uintptr_t Com_ClientDObjCreate = 0;
-    constexpr std::uintptr_t Com_SafeClientDObjFree = 0;
-    constexpr std::uintptr_t ClientObjMap = 0;
-    constexpr std::uintptr_t FreeDObjCount = 0;
-    constexpr std::uintptr_t R_AddDObjToScene = 0;
-    constexpr std::uintptr_t R_LinkDObjEntity = 0;
-    constexpr std::uintptr_t R_UnlinkEntity = 0;
-    constexpr std::uintptr_t XAnimCreateTree = 0;
-    constexpr std::uintptr_t XAnimFreeTree = 0;
-    constexpr std::uintptr_t XAnimSetCompleteGoalWeight = 0;
-    constexpr std::uintptr_t XAnimSetTime = 0;
+    // Read from the executable on 2026-11-29. Com_ClientDObjCreate is the first of the three functions with the "No
+    // free DObjs" error, the one beside Com_GetClientDObj; it writes the model object's number into the map below
+    // (a short a handle, 0x141C36C70) and the objects are 0xB0 bytes each from 0x141BDE470. Com_SafeClientDObjFree
+    // clears that short and counts the free ones up (0x141BDE454, 0x7FF when all are free).
+    constexpr std::uintptr_t Com_ClientDObjCreate = 0x1401FB860;
+    constexpr std::uintptr_t Com_SafeClientDObjFree = 0x1401FBAC0;
+    constexpr std::uintptr_t ClientObjMap = 0x141C36C70;
+    constexpr std::uintptr_t FreeDObjCount = 0x141BDE454;
+    // The one function that counts scene.sceneDObjCount up (upstream's scene, 0x148C26480, + 0x6BAD4); six arguments
+    // as the 32-bit game's
+    constexpr std::uintptr_t R_AddDObjToScene = 0x14001F270;
+    // void R_LinkDObjEntity(int localClientNum, unsigned int entnum, const Bounds* bounds): here the third argument is
+    // the middle and half the size of a box (six floats), not a point and a radius; the game's entities call it at
+    // 0x1400D5F57 with their number (centity + 0xE8). R_UnlinkEntity takes the client and the number (called from the
+    // snapshot's code, 0x1400E9E6A). Both are beside upstream's R_UnlinkDynEnt (0x140025540).
+    constexpr std::uintptr_t R_LinkDObjEntity = 0x140025370;
+    constexpr std::uintptr_t R_UnlinkEntity = 0x1400253F0;
+    // As the gun in front of the view is set up (0x1400C854A on): the tree is cleared, three animations get their
+    // weights (obj, index, 1.0, 0.0, rate, 0, 1, 0) and one its time (tree, index, 1.0). The tree is 0x10 bytes from
+    // the caller's Alloc, the animations' pointer first.
+    constexpr std::uintptr_t XAnimCreateTree = 0x1402B0040;
+    constexpr std::uintptr_t XAnimFreeTree = 0x1402B0790;
+    constexpr std::uintptr_t XAnimSetCompleteGoalWeight = 0x1402B2590;
+    constexpr std::uintptr_t XAnimSetTime = 0x1402B2AB0;
 
     constexpr std::uintptr_t CG_PlayBoltedEffect = 0x1400AF2A0;
     constexpr std::uintptr_t FX_PlayOrientedEffect = 0x140158630;
     constexpr std::uintptr_t GfxWorldPtr = 0x148CCA620;  // (gameWorld upstream, by the 32-bit address: not checked)
+    // (not found in the 64-bit game yet: an actor's shots draw no tracer and make no sound there)
     constexpr std::uintptr_t CG_SpawnTracer = 0;
     constexpr std::uintptr_t BG_GetWeaponDef = 0x14009C880;
-    constexpr std::uintptr_t CgTime = 0;
+    constexpr std::uintptr_t CgTime = 0x140474820 + 0x6A780;  // cg.time
     constexpr std::uintptr_t Com_PickSoundAlias = 0;
     constexpr std::uintptr_t SND_PlaySoundAlias = 0;
-    constexpr std::uintptr_t SceneDObjCount = 0;
-    constexpr std::uintptr_t SceneModelCount = 0;
+    constexpr std::uintptr_t SceneDObjCount = 0x148C26480 + 0x6BAD4;   // scene.sceneDObjCount
+    constexpr std::uintptr_t SceneModelCount = 0x148C26480 + 0x7ED6C;  // scene.sceneModelCount
     constexpr std::uintptr_t CG_LocationalTrace = 0x1400CA0A0;
     constexpr std::uintptr_t DB_EnumXAssets = 0x14012D240;
 
@@ -318,12 +346,14 @@ namespace IWXMVM::IW4::Addresses
         constexpr bool Demo = true;     // the demo's clock, pause and speed, rewinding
         constexpr bool View = true;     // the editor's cameras and the sun
         constexpr bool Fog = false;     // the renderer's fogs (not found in the 64-bit game yet)
-        constexpr bool Scene = false;   // props, actors, effects, bones (Props.cpp)
+        constexpr bool Scene = true;    // props, actors, effects, bones (Props.cpp)
+        constexpr bool WorldPass = false;  // leaving the map out of a pass (the 32-bit game's GfxWorld alone)
 #else
         constexpr bool Demo = true;
         constexpr bool View = true;
         constexpr bool Fog = true;
         constexpr bool Scene = true;
+        constexpr bool WorldPass = true;
 #endif
     }  // namespace Ported
 }  // namespace IWXMVM::IW4::Addresses
