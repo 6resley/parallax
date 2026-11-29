@@ -2496,6 +2496,14 @@ namespace IWXMVM::IW4::Props
                 LOG_INFO("IW4 actors: add-actor.txt: {}", body);
                 return;
             }
+            // ("record" starts a recording of the range set on the timeline, or stops the one that runs)
+            if (body == "record")
+            {
+                auto& capture = Components::CaptureManager::Get();
+                capture.ToggleCapture();
+                LOG_INFO("IW4 actors: add-actor.txt: record: capturing is now {}", capture.IsCapturing());
+                return;
+            }
             // ("run <command>" does one of the editor's commands, by its id: "run file.preferences")
             if (body.starts_with("run "))
             {

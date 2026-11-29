@@ -321,12 +321,16 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t CG_PlayBoltedEffect = 0x1400AF2A0;
     constexpr std::uintptr_t FX_PlayOrientedEffect = 0x140158630;
     constexpr std::uintptr_t GfxWorldPtr = 0x148CCA620;  // (gameWorld upstream, by the 32-bit address: not checked)
-    // (not found in the 64-bit game yet: an actor's shots draw no tracer and make no sound there)
+    // (not found in the 64-bit game yet: an actor's shots draw no tracer there)
     constexpr std::uintptr_t CG_SpawnTracer = 0;
     constexpr std::uintptr_t BG_GetWeaponDef = 0x14009C880;
     constexpr std::uintptr_t CgTime = 0x140474820 + 0x6A780;  // cg.time
-    constexpr std::uintptr_t Com_PickSoundAlias = 0;
-    constexpr std::uintptr_t SND_PlaySoundAlias = 0;
+    // Read from the executable on 2026-11-29. Com_PickSoundAlias finds the sound by its name (DB_FindXAssetHeader
+    // with the sounds' type, 11) and goes on to pick one of its variants; the client game calls it through a jump at
+    // 0x1400F4EB0. SND_PlaySoundAlias is what that code gives the result to, with the same five arguments as the
+    // 32-bit game's (the alias, 0x7FF for no entity, a point, 0, 1: at 0x1400B6825, the shellshock's end sound).
+    constexpr std::uintptr_t Com_PickSoundAlias = 0x14027ED30;
+    constexpr std::uintptr_t SND_PlaySoundAlias = 0x1402454D0;
     constexpr std::uintptr_t SceneDObjCount = 0x148C26480 + 0x6BAD4;   // scene.sceneDObjCount
     constexpr std::uintptr_t SceneModelCount = 0x148C26480 + 0x7ED6C;  // scene.sceneModelCount
     constexpr std::uintptr_t CG_LocationalTrace = 0x1400CA0A0;
