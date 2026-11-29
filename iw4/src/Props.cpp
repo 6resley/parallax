@@ -280,14 +280,25 @@ namespace IWXMVM::IW4::Props
         // it. Models are taken out as the game or the editor adds them to the frame's scene (R_AddDObjToScene).
         namespace Passes
         {
+#ifdef _WIN64
+            // (upstream's GfxWorld for the 64-bit game: the same counts at the start of its dpvs, further on in it)
+            constexpr std::size_t WORLD_SURFACE_COUNT = 0x18;
+            constexpr std::size_t WORLD_DPVS = 0x2A0;
+#else
             constexpr std::size_t WORLD_SURFACE_COUNT = 0x10;
             constexpr std::size_t WORLD_DPVS = 0x1C8;  // GfxWorldDpvsStatic in GfxWorld
+#endif
             // (in the dpvs: smodelCount, then litOpaque, litTrans and emissive begin and end; the shadow casters stay)
             // set to the value before each (0 for the first): the ends of the ranges
             constexpr std::size_t EMPTIED[] = {0x0, 0x10, 0x18, 0x28};
             // set to 0: after the static ones (0x6C on), the things of the map that can be knocked about (cones, cases:
             // GfxWorldDpvsDynamic's word and client counts, the models' and the brushes')
+#ifdef _WIN64
+            // (GfxWorld::dpvsDyn is at 0x348, 0xA8 after its dpvs: the two word counts, then the two counts)
+            constexpr std::size_t ZEROED[] = {0xA8, 0xAC, 0xB0, 0xB4};
+#else
             constexpr std::size_t ZEROED[] = {0x6C, 0x70, 0x74, 0x78};
+#endif
 
             struct Saved
             {

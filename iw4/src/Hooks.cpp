@@ -139,11 +139,19 @@ namespace IWXMVM::IW4::Hooks
             return reinterpret_cast<GfxFog*>(FOG_TARGET);
         }
 
+        // (the 64-bit game: the fog the game gave the last frame, before the editor's went over it)
+        std::optional<GfxFog> frameFog;
+
         std::optional<Types::Fog> GetMap()
         {
             std::lock_guard lock(mutex);
+#ifdef _WIN64
+            const auto fog = frameFog.value_or(GfxFog{});
+            const std::int32_t enabled = frameFog.has_value();
+#else
             const auto fog = map ? map->fog : *Target();
             const auto enabled = map ? map->enabled : *reinterpret_cast<std::int32_t*>(FOG_ENABLED);
+#endif
             Types::Fog result;
             if (!enabled || fog.density <= 0.0f)
             {
@@ -163,9 +171,45 @@ namespace IWXMVM::IW4::Hooks
             wanted = fog;
         }
 
+        // The 64-bit game: the frame's own fog, as the renderer is about to set the shaders up from it. The game's
+        // is kept for the Look tab, and the editor's written over it while a demo plays.
+        void ApplyToFrame(std::uint8_t* source, bool demoActive)
+        {
+            if (!source)
+                return;
+            const auto frame = *reinterpret_cast<std::uint8_t**>(source + Addresses::FogSetupFrameData);
+            if (!frame)
+                return;
+            const auto fog = reinterpret_cast<GfxFog*>(frame + Addresses::FrameDataFog);
+            std::lock_guard lock(mutex);
+            if (!frameFog)
+                LOG_INFO("IW4 fog: the frame's fog is start {:.0f}, half at {:.0f}, at most {:.2f}, colour {} {} {}",
+                         fog->start, fog->density > 0.0f ? LN2 / fog->density : 0.0f, fog->maxOpacity, fog->color[2],
+                         fog->color[1], fog->color[0]);
+            frameFog = *fog;
+            if (!wanted || !demoActive)
+                return;
+            const auto byte = [](float value) {
+                return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+            };
+            fog->color[0] = byte(wanted->color.z);
+            fog->color[1] = byte(wanted->color.y);
+            fog->color[2] = byte(wanted->color.x);
+            fog->color[3] = 255;
+            fog->start = std::max(wanted->start, 0.0f);
+            fog->density = LN2 / std::max(wanted->halfDistance, 1.0f);
+            fog->maxOpacity = std::clamp(wanted->maxOpacity, 0.0f, 1.0f);
+            fog->sunFogEnabled = false;
+        }
+
         // on the game's main thread, before the frame is given to the renderer
         void Apply(bool demoActive)
         {
+#ifdef _WIN64
+            // (the 64-bit game's fog goes by the frame's own: ApplyToFrame)
+            (void)demoActive;
+            return;
+#endif
             std::lock_guard lock(mutex);
             const auto target = Target();
             const auto enabled = reinterpret_cast<std::int32_t*>(FOG_ENABLED);
@@ -212,9 +256,19 @@ namespace IWXMVM::IW4::Hooks
         }
     }  // namespace Fog
 
+    // The 64-bit game's: the function that sets the shaders' fog up from the frame's (Addresses::FogSetup)
+    typedef void(__cdecl* FogSetup_t)(std::uint8_t* source);
+    FogSetup_t FogSetup_Trampoline = nullptr;
+
+    void __cdecl FogSetup_Hook(std::uint8_t* source)
+    {
+        if (!unloading)
+            Fog::ApplyToFrame(source, Demo::IsActive());
+        FogSetup_Trampoline(source);
+    }
+
     std::optional<Types::Fog> GetMapFog()
     {
-        // (the renderer's fogs aren't found in the 64-bit game yet)
         if (!Addresses::Ported::Fog)
             return std::nullopt;
         return Fog::GetMap();
@@ -945,6 +999,9 @@ namespace IWXMVM::IW4::Hooks
                                 reinterpret_cast<std::uintptr_t*>(&CG_CalcViewValues64_Trampoline));
         LOG_INFO("IW4 hooks (64-bit game): view (CG_CalcViewValues at {:X}, the models' detail at {:X})",
                  Addresses::CG_CalcViewValues, Addresses::CG_AfterViewBuilt);
+        HookManager::CreateHook(Addresses::FogSetup, reinterpret_cast<std::uintptr_t>(FogSetup_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&FogSetup_Trampoline));
+        LOG_INFO("IW4 hooks (64-bit game): fog (the frame's, at {:X})", Addresses::FogSetup);
         HookManager::CreateHook(Addresses::CL_RunOncePerClientFrame,
                                 reinterpret_cast<std::uintptr_t>(CL_RunOncePerClientFrame_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CL_RunOncePerClientFrame_Trampoline));

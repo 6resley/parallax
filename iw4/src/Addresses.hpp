@@ -59,6 +59,10 @@ namespace IWXMVM::IW4::Addresses
     // (the 64-bit game's stand-ins for CG_CalcViewValues and Com_TimeScaleMsec: not hooked on this one)
     constexpr std::uintptr_t CG_AfterViewBuilt = 0;
     constexpr std::uintptr_t LodOrigin = 0;
+    // (the 64-bit game's fog goes by the frame's own: not hooked on this one)
+    constexpr std::uintptr_t FogSetup = 0;
+    constexpr std::uintptr_t FogSetupFrameData = 0;
+    constexpr std::uintptr_t FrameDataFog = 0;
     constexpr std::uintptr_t CL_RunOncePerClientFrame = 0;
     constexpr std::uintptr_t CL_MouseEvent = 0x4D7C50;
     // void IN_MouseEvent(int buttons), cdecl (Game::IN_MouseEvent): the mouse buttons held now, as bits
@@ -250,6 +254,15 @@ namespace IWXMVM::IW4::Addresses
     // drawn where they stood (2026-11-29).
     constexpr std::uintptr_t CG_AfterViewBuilt = 0x140024670;
     constexpr std::uintptr_t LodOrigin = 0x148C871C8;
+    // The renderer's fogs themselves (the three the 32-bit game's module writes) aren't found in the 64-bit game. What
+    // is: void(GfxCmdBufSourceState* source), the one function that reads the r_fog dvar (0x148CC4888). It takes the
+    // frame's fog from the frame's data (the pointer at source + 0x5B8; a GfxFog at 0x419EC in it, its colour at
+    // 0x419F4, its start, density and most opacity after) and sets the shaders' fog up from it; with r_fog off it
+    // sets none. Its one caller is at 0x140021164. The editor's fog is written into the frame's before it runs. Read
+    // from the executable on 2026-11-29.
+    constexpr std::uintptr_t FogSetup = 0x1400624B0;
+    constexpr std::uintptr_t FogSetupFrameData = 0x5B8;
+    constexpr std::uintptr_t FrameDataFog = 0x419EC;
     // The 64-bit game has no Com_TimeScaleMsec of its own: it is worked into Com_Frame_Try_Block_Function
     // (0x1401F3E80, where com_timescale 0x141BD7908 and the timescale 0x141BD7978 are read). What that function then
     // gives the client the frame's milliseconds with is hooked in its place:
@@ -350,9 +363,9 @@ namespace IWXMVM::IW4::Addresses
 #ifdef _WIN64
         constexpr bool Demo = true;     // the demo's clock, pause and speed, rewinding
         constexpr bool View = true;     // the editor's cameras and the sun
-        constexpr bool Fog = false;     // the renderer's fogs (not found in the 64-bit game yet)
+        constexpr bool Fog = true;      // the frame's fog (FogSetup below)
         constexpr bool Scene = true;    // props, actors, effects, bones (Props.cpp)
-        constexpr bool WorldPass = false;  // leaving the map out of a pass (the 32-bit game's GfxWorld alone)
+        constexpr bool WorldPass = true;   // leaving the map out of a pass
 #else
         constexpr bool Demo = true;
         constexpr bool View = true;
