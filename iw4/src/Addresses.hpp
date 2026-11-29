@@ -56,7 +56,8 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t Com_TimeScaleMsec = 0x60B380;
     // int CL_MouseEvent(int x, int y, int dx, int dy), cdecl (Game::CL_MouseEvent in the IW4x client): every mouse
     // movement, raw input's or not; returns whether the game wants the cursor kept in the middle of its window
-    // (the 64-bit game's stand-in for Com_TimeScaleMsec: not hooked on this one)
+    // (the 64-bit game's stand-ins for CG_CalcViewValues and Com_TimeScaleMsec: not hooked on this one)
+    constexpr std::uintptr_t CG_AfterViewBuilt = 0;
     constexpr std::uintptr_t CL_RunOncePerClientFrame = 0;
     constexpr std::uintptr_t CL_MouseEvent = 0x4D7C50;
     // void IN_MouseEvent(int buttons), cdecl (Game::IN_MouseEvent): the mouse buttons held now, as bits
@@ -229,7 +230,17 @@ namespace IWXMVM::IW4::Addresses
     // const dvar_t** sv_running (Game/Dvars.cpp)
     constexpr std::uintptr_t SvRunningDvarPointer = 0x141BD7910;
 
-    constexpr std::uintptr_t CG_CalcViewValues = 0;
+    // void CG_CalcViewValues(int localClientNum): builds the frame's view (cg.refdef, 0x1404DEFC0). Found on
+    // 2026-11-29 as the one function that writes the view's rectangle there; its one caller is CG_DrawActiveFrame
+    // (the function IW4x's Debug hooks a call in at 0x1400B82A4, which goes on in pieces), at 0x1400B8B00, which gives
+    // the view to the effects (0x14015D8F0, with &cg.refdef) a few calls later. The local client is an ordinary
+    // argument here, so it is hooked as any function is. (Two places earlier in the frame that looked right weren't:
+    // 0x1400BF540 and 0x140024670 both run before the view is built, and the third person camera's place came out
+    // over the editor's.)
+    constexpr std::uintptr_t CG_CalcViewValues = 0x1400BD820;
+    // void(refdef_t* refdef, int): takes refdef.viewOffset as what the models' detail is measured from (it writes
+    // it to 0x148C871C8), before the view is built; its one caller is CG_DrawActiveFrame, at 0x1400B8369
+    constexpr std::uintptr_t CG_AfterViewBuilt = 0x140024670;
     // The 64-bit game has no Com_TimeScaleMsec of its own: it is worked into Com_Frame_Try_Block_Function
     // (0x1401F3E80, where com_timescale 0x141BD7908 and the timescale 0x141BD7978 are read). What that function then
     // gives the client the frame's milliseconds with is hooked in its place:
@@ -305,11 +316,13 @@ namespace IWXMVM::IW4::Addresses
     {
 #ifdef _WIN64
         constexpr bool Demo = true;     // the demo's clock, pause and speed, rewinding
-        constexpr bool View = false;    // the editor's cameras, the sun, the fog (CG_CalcViewValues)
+        constexpr bool View = true;     // the editor's cameras and the sun
+        constexpr bool Fog = false;     // the renderer's fogs (not found in the 64-bit game yet)
         constexpr bool Scene = false;   // props, actors, effects, bones (Props.cpp)
 #else
         constexpr bool Demo = true;
         constexpr bool View = true;
+        constexpr bool Fog = true;
         constexpr bool Scene = true;
 #endif
     }  // namespace Ported

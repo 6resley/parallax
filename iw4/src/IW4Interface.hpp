@@ -453,7 +453,7 @@ namespace IWXMVM::IW4
                 {
                     if (std::filesystem::weakly_canonical(folder) == parent)
                     {
-                        Functions::Cbuf_AddText(std::format(R"(demo "{}")", stem));
+                        Demo::Start(stem);
                         return;
                     }
                 }
@@ -483,7 +483,7 @@ namespace IWXMVM::IW4
                 }
 
                 LOG_INFO("IW4 demo: copied to {}", target.string());
-                Functions::Cbuf_AddText(std::format(R"(demo "{}/{}")", DEMO_TEMP_DIRECTORY, stem));
+                Demo::Start(std::format("{}/{}", DEMO_TEMP_DIRECTORY, stem));
             }
             catch (const std::exception& e)
             {

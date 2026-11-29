@@ -19,6 +19,12 @@ namespace IWXMVM::IW4::Demo
     void OnMainThreadFrame();
 
     // Whether a demo plays and the client is in it (its first snapshot has come). Any thread.
+    // Has the game play a demo, by what its "demo" command takes (a name, or "IWXTMP/name"). While another demo
+    // plays the game is taken out of that one first and the command given a moment later: a demo started straight
+    // out of another kept the grey look a match begins with for its whole length (seen 2026-11-26 and 2026-11-29;
+    // started from the menu, or after a disconnect, it has its colours). Any thread.
+    void Start(const std::string& demo);
+
     bool IsActive();
 
     // Whether the demo that plays was seen from its start and its file is known, so that core reads the file in the

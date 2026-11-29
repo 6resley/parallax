@@ -215,7 +215,7 @@ namespace IWXMVM::IW4::Hooks
     std::optional<Types::Fog> GetMapFog()
     {
         // (the renderer's fogs aren't found in the 64-bit game yet)
-        if (!Addresses::Ported::View)
+        if (!Addresses::Ported::Fog)
             return std::nullopt;
         return Fog::GetMap();
     }
@@ -269,8 +269,9 @@ namespace IWXMVM::IW4::Hooks
     void OnMainThreadFrameStart()
     {
         ++mainThreadFrames;
-        if (!unloading)
-            CheckPlayDemoFile();
+        // (play-demo.txt is read by IW4Interface's listener alone, which takes a demo's path: this one, which wants a
+        // bare name, took the file first whenever the game's frames ran at the menu and threw the path away)
+        (void)CheckPlayDemoFile;
         Demo::OnMainThreadFrame();
         RawMouse::OnMainThreadFrame();
         Props::OnMainThreadFrame(Demo::IsActive());
@@ -490,7 +491,11 @@ namespace IWXMVM::IW4::Hooks
     // if it fills them later, the override is overwritten and does nothing (2026-11-22, not yet run).
     namespace SunLight
     {
+#ifdef _WIN64
+        constexpr std::uintptr_t PRIMARY_LIGHTS = 0x148;  // (upstream's refdef_t for the 64-bit game)
+#else
         constexpr std::uintptr_t PRIMARY_LIGHTS = 0x144;
+#endif
         constexpr std::size_t LIGHT_COUNT = 248;
         constexpr char LIGHT_TYPE_DIRECTIONAL = 1;
         struct GfxLight
@@ -615,7 +620,8 @@ namespace IWXMVM::IW4::Hooks
     // written here, and the game's own view is read here for the cameras that follow the game.
     void __cdecl AfterCalcViewValues()
     {
-        Fog::Apply(Demo::IsActive());
+        if (Addresses::Ported::Fog)
+            Fog::Apply(Demo::IsActive());
         if (!Demo::IsActive())
         {
             viewOverridden = false;
@@ -625,8 +631,10 @@ namespace IWXMVM::IW4::Hooks
         SunLight::OnView();
         auto& camera = Components::CameraManager::Get().GetActiveCamera();
         // (where the camera was put for the last frame: a frame's movement is nothing to the levels of detail)
+#ifndef _WIN64
         if (camera->IsModControlledCameraMode())
             DetailOrigin::Set(camera->GetPosition());
+#endif
 
         // (the frame's scene is empty here: the game adds its own entities after this)
         if (!Components::Rewinding::IsRewinding())
@@ -699,7 +707,41 @@ namespace IWXMVM::IW4::Hooks
     // CG_CalcViewValues takes the local client in edi and nothing on the stack, so the game's function is called as
     // it was (no register touched before it), and what follows keeps every register and flag for the caller
     std::uintptr_t CG_CalcViewValues_Trampoline = 0;
-#ifndef _WIN64
+#ifdef _WIN64
+    // The 64-bit game: the function CG_DrawActiveFrame gives the finished view to the renderer with
+    // (Addresses::CG_AfterViewBuilt)
+    typedef void(__cdecl* CG_AfterViewBuilt_t)(void* refdef, std::int32_t unknown);
+    CG_AfterViewBuilt_t CG_AfterViewBuilt_Trampoline = nullptr;
+
+    void __cdecl CG_AfterViewBuilt_Hook(void* refdef, std::int32_t unknown)
+    {
+        // What the models' detail is measured from is taken here, before the frame's view is built: the editor's
+        // camera's place of the frame before, as on the 32-bit game (DetailOrigin)
+        if (refdef == Structures::GetRefdef() && Demo::IsActive())
+        {
+            auto& camera = Components::CameraManager::Get().GetActiveCamera();
+            if (camera->IsModControlledCameraMode())
+            {
+                const auto position = camera->GetPosition();
+                const auto view = Structures::GetRefdef();
+                view->viewOffset[0] = position.x;
+                view->viewOffset[1] = position.y;
+                view->viewOffset[2] = position.z;
+            }
+        }
+        CG_AfterViewBuilt_Trampoline(refdef, unknown);
+    }
+
+    // The 64-bit game's CG_CalcViewValues, whose local client is an ordinary argument
+    typedef void(__cdecl* CG_CalcViewValues_t)(std::int32_t localClientNum);
+    CG_CalcViewValues_t CG_CalcViewValues64_Trampoline = nullptr;
+
+    void __cdecl CG_CalcViewValues64_Hook(std::int32_t localClientNum)
+    {
+        CG_CalcViewValues64_Trampoline(localClientNum);
+        AfterCalcViewValues();
+    }
+#else
     void __declspec(naked) CG_CalcViewValues_Hook()
     {
         __asm
@@ -878,10 +920,16 @@ namespace IWXMVM::IW4::Hooks
     void Install()
     {
 #ifdef _WIN64
-        // The 64-bit game, so far: the mouse and the demo (its time, its file). The view and the scene come as their
+        // The 64-bit game, so far: the mouse, the demo (its time, its file) and the view. The scene comes as its
         // addresses are found (Addresses::Ported).
-        (void)AfterCalcViewValues;
         (void)Com_TimeScaleMsec_Hook;
+        (void)CG_CalcViewValues_Trampoline;
+        HookManager::CreateHook(Addresses::CG_AfterViewBuilt, reinterpret_cast<std::uintptr_t>(CG_AfterViewBuilt_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_AfterViewBuilt_Trampoline));
+        HookManager::CreateHook(Addresses::CG_CalcViewValues, reinterpret_cast<std::uintptr_t>(CG_CalcViewValues64_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CG_CalcViewValues64_Trampoline));
+        LOG_INFO("IW4 hooks (64-bit game): view (CG_CalcViewValues at {:X}, the models' detail at {:X})",
+                 Addresses::CG_CalcViewValues, Addresses::CG_AfterViewBuilt);
         HookManager::CreateHook(Addresses::CL_RunOncePerClientFrame,
                                 reinterpret_cast<std::uintptr_t>(CL_RunOncePerClientFrame_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CL_RunOncePerClientFrame_Trampoline));
@@ -897,8 +945,8 @@ namespace IWXMVM::IW4::Hooks
                                 reinterpret_cast<std::uintptr_t*>(&CL_PlayDemo_f_Trampoline));
         HookManager::CreateHook(Addresses::FS_Read, reinterpret_cast<std::uintptr_t>(FS_Read_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&FS_Read_Trampoline));
-        LOG_INFO("IW4 hooks (64-bit game): demo file (CL_PlayDemo_f at {:X}, FS_Read at {:X}); the view and the scene "
-                 "aren't hooked yet",
+        LOG_INFO("IW4 hooks (64-bit game): demo file (CL_PlayDemo_f at {:X}, FS_Read at {:X}); the scene isn't "
+                 "hooked yet",
                  Addresses::CL_PlayDemo_f, Addresses::FS_Read);
         return;
 #else

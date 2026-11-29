@@ -29,6 +29,10 @@ namespace IWXMVM::IW4::Demo
         std::mutex mutex;
         std::string name;
         std::string path;
+        // a demo to play once the game has left the one it was in (Start), and the frames to wait at the menu first
+        std::string pendingDemo;
+        int pendingFrames = 0;
+        constexpr int FRAMES_AT_MENU = 45;
 
         std::string GetGameDemoName()
         {
@@ -168,6 +172,27 @@ namespace IWXMVM::IW4::Demo
         return "mods/" + mod.filename().string();
     }
 
+    void Start(const std::string& demo)
+    {
+        if (demo.empty() || demo.find_first_of("\"\n\r;") != std::string::npos)
+        {
+            LOG_WARN("IW4 demo: \"{}\" isn't a name the demo command can be given", demo);
+            return;
+        }
+        if (!Structures::GetClientConnection()->demoplaying)
+        {
+            Functions::Cbuf_AddText(std::format("demo \"{}\"", demo));
+            return;
+        }
+        {
+            std::lock_guard lock(mutex);
+            pendingDemo = demo;
+            pendingFrames = FRAMES_AT_MENU;
+        }
+        LOG_INFO("IW4 demo: leaving the demo that plays first, then playing \"{}\" from the menu", demo);
+        Functions::Cbuf_AddText("disconnect");
+    }
+
     void BeforeDemoCommand()
     {
         // core lets go of the demo before (its file, its keyframes, its rewind point)
@@ -191,6 +216,18 @@ namespace IWXMVM::IW4::Demo
     void OnMainThreadFrame()
     {
         const bool playing = Structures::GetClientConnection()->demoplaying != 0;
+        // a demo waiting for the game to be back at its menu (Start)
+        if (!playing && Structures::GetClientUIActive()->connectionState == Structures::CA_DISCONNECTED)
+        {
+            std::string demo;
+            {
+                std::lock_guard lock(mutex);
+                if (!pendingDemo.empty() && --pendingFrames <= 0)
+                    demo = std::exchange(pendingDemo, {});
+            }
+            if (!demo.empty())
+                Functions::Cbuf_AddText(std::format("demo \"{}\"", demo));
+        }
         if (playing && !wasPlaying)
         {
             // a demo the command hook didn't see start: one that played already as the mod was loaded. Core doesn't
@@ -206,7 +243,7 @@ namespace IWXMVM::IW4::Demo
                 LOG_WARN("IW4 demo: \"{}\" was playing already when the mod came to it: playing it again from its "
                          "start, so it can be rewound",
                          demoName);
-                Functions::Cbuf_AddText(std::format("demo \"{}\"", demoName));
+                Start(demoName);
                 return;
             }
             Events::Invoke(EventType::PreDemoLoad);
