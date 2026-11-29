@@ -1448,7 +1448,15 @@ namespace IWXMVM::IW4::Props
             constexpr std::size_t DOBJ_HIDE_PART_BITS = 0x80;  // unsigned int[6]
 #endif
             constexpr std::uintptr_t SL_CONVERT_TO_STRING = Addresses::SL_ConvertToString;
-            constexpr std::array HIDDEN_GUN_PARTS{std::string_view("heartbeat")};
+            // (what a gun can be fitted with, by a part of its bone's name: weapon_m4 has tag_acog_2, tag_eotech,
+            // tag_foregrip, tag_heartbeat, tag_m203, tag_red_dot, tag_shotgun, tag_silencer, tag_thermal_scope, and
+            // tag_sight_off, its iron sights folded down for a scope. All of them showed at once.)
+            constexpr std::array HIDDEN_GUN_PARTS{
+                std::string_view("heartbeat"), std::string_view("acog"),      std::string_view("eotech"),
+                std::string_view("foregrip"),  std::string_view("m203"),      std::string_view("gp25"),
+                std::string_view("red_dot"),   std::string_view("reflex"),    std::string_view("shotgun"),
+                std::string_view("silencer"),  std::string_view("thermal"),   std::string_view("sight_off"),
+            };
             using DObjGetBoneIndex_t = std::int32_t(__cdecl*)(const void* dobj, std::uint32_t name, std::uint8_t* index);
 
             void HideGunParts(const Types::Actor& actor, const Built& slot, const std::vector<DObjModel_s>& parts)
@@ -1479,8 +1487,11 @@ namespace IWXMVM::IW4::Props
                             continue;
                         const std::string_view name(text);
                         all += std::string(name) + " ";
-                        if (std::ranges::none_of(HIDDEN_GUN_PARTS,
-                                                 [&](std::string_view word) { return name.find(word) != std::string_view::npos; }))
+                        // (tag_flash_silenced is a place for the flash, not a part)
+                        if (name.starts_with("tag_flash") ||
+                            std::ranges::none_of(HIDDEN_GUN_PARTS, [&](std::string_view word) {
+                                return name.find(word) != std::string_view::npos;
+                            }))
                             continue;
                         std::uint8_t bone = 254;
                         if (reinterpret_cast<DObjGetBoneIndex_t>(Addresses::DObjGetBoneIndex)(slot.obj, names[i], &bone) &&
