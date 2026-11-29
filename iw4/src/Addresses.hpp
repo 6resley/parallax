@@ -303,11 +303,12 @@ namespace IWXMVM::IW4::Addresses
     // The one function that counts scene.sceneDObjCount up (upstream's scene, 0x148C26480, + 0x6BAD4); six arguments
     // as the 32-bit game's
     constexpr std::uintptr_t R_AddDObjToScene = 0x14001F270;
-    // void R_LinkDObjEntity(int localClientNum, unsigned int entnum, const Bounds* bounds): here the third argument is
-    // the middle and half the size of a box (six floats), not a point and a radius; the game's entities call it at
-    // 0x1400D5F57 with their number (centity + 0xE8). R_UnlinkEntity takes the client and the number (called from the
-    // snapshot's code, 0x1400E9E6A). Both are beside upstream's R_UnlinkDynEnt (0x140025540).
-    constexpr std::uintptr_t R_LinkDObjEntity = 0x140025370;
+    // void R_LinkDObjEntity(int localClientNum, unsigned int entnum, const float* origin, float radius), as the
+    // 32-bit game's; its one caller is the entities' code, at 0x1400D2D5D. (Not 0x140025370 beside it, which takes
+    // a brush model in place of the point and is R_LinkBModelEntity: with that one a placed character was never
+    // marked as in view and so never drawn, 2026-11-29.) R_UnlinkEntity takes the client and the number (called
+    // from the snapshot's code, 0x1400E9E6A). Both are beside upstream's R_UnlinkDynEnt (0x140025540).
+    constexpr std::uintptr_t R_LinkDObjEntity = 0x140025160;
     constexpr std::uintptr_t R_UnlinkEntity = 0x1400253F0;
     // As the gun in front of the view is set up (0x1400C854A on): the tree is cleared, three animations get their
     // weights (obj, index, 1.0, 0.0, rate, 0, 1, 0) and one its time (tree, index, 1.0). The tree is 0x10 bytes from

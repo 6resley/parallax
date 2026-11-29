@@ -169,18 +169,11 @@ namespace IWXMVM::IW4::Props
         constexpr std::size_t DOBJ_NUM_BONES = 0xA;
 #endif
 
-        // An entity put in the map's visibility cells around a point: the 32-bit game takes the point and a radius,
-        // the 64-bit one a box (its middle and half its size)
+        // An entity put in the map's visibility cells around a point
         void LinkEntity(std::int32_t handle, const float* origin, float radius)
         {
-#ifdef _WIN64
-            const float bounds[6] = {origin[0], origin[1], origin[2], radius, radius, radius};
-            reinterpret_cast<void(__cdecl*)(std::int32_t, std::uint32_t, const float*)>(Addresses::R_LinkDObjEntity)(
-                0, static_cast<std::uint32_t>(handle), bounds);
-#else
             reinterpret_cast<R_LinkDObjEntity_t>(Addresses::R_LinkDObjEntity)(0, static_cast<std::uint32_t>(handle),
                                                                               origin, radius);
-#endif
         }
         constexpr float LINK_RADIUS_MARGIN = 16.0f;
         // by actor; 0 is the browser's preview
@@ -1751,11 +1744,6 @@ namespace IWXMVM::IW4::Props
 
                 const auto placement = Components::Actors::EvaluatePlacement(actor, tick);
                 const auto pose = reinterpret_cast<cpose_t*>(Entity(slot.handle));
-#ifdef _WIN64
-                // (the entity's own number, in its state: the 64-bit game's entities carry it, and a model object's
-                // skeleton may be asked for by it. Tried 2026-11-29 for the characters that weren't drawn.)
-                *reinterpret_cast<std::int32_t*>(Entity(slot.handle) + 0xE8) = slot.handle;
-#endif
                 for (int i = 0; i < 3; ++i)
                     pose->origin[i] = placement.position[i];
                 pose->angles[0] = 0.0f;
