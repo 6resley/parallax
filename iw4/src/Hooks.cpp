@@ -265,18 +265,39 @@ namespace IWXMVM::IW4::Hooks
         Functions::Cbuf_AddText(std::format("demo \"{}\"", name));
     }
 
-    std::int32_t __cdecl Com_TimeScaleMsec_Hook(std::int32_t msec)
+    // the game's main thread, once a frame, before the frame's time is taken
+    void OnMainThreadFrameStart()
     {
-        // the game's main thread, once a frame
         ++mainThreadFrames;
         if (!unloading)
             CheckPlayDemoFile();
         Demo::OnMainThreadFrame();
         RawMouse::OnMainThreadFrame();
         Props::OnMainThreadFrame(Demo::IsActive());
+    }
 
-        msec = Com_TimeScaleMsec_Trampoline(msec);
+    std::int32_t TakeFrameMsec(std::int32_t msec);
 
+    std::int32_t __cdecl Com_TimeScaleMsec_Hook(std::int32_t msec)
+    {
+        OnMainThreadFrameStart();
+        return TakeFrameMsec(Com_TimeScaleMsec_Trampoline(msec));
+    }
+
+    // The 64-bit game's: the frame's milliseconds as the client is given them, after the game's own timescale
+    // (Addresses::CL_RunOncePerClientFrame)
+    typedef void(__cdecl* CL_RunOncePerClientFrame_t)(std::int32_t msec, float frametimeBase);
+    CL_RunOncePerClientFrame_t CL_RunOncePerClientFrame_Trampoline = nullptr;
+
+    void __cdecl CL_RunOncePerClientFrame_Hook(std::int32_t msec, float frametimeBase)
+    {
+        OnMainThreadFrameStart();
+        CL_RunOncePerClientFrame_Trampoline(TakeFrameMsec(msec), frametimeBase);
+    }
+
+    // The frame's milliseconds, after the game's timescale: a demo's are the editor's
+    std::int32_t TakeFrameMsec(std::int32_t msec)
+    {
         SeekSpeed::Update(Demo::IsActive() && Components::Rewinding::IsRewinding() && !unloading);
 
         // only a demo's time is the editor's: a match is left to the game
@@ -353,9 +374,10 @@ namespace IWXMVM::IW4::Hooks
         static std::uintptr_t function = Addresses::CL_FirstSnapshot;
 
 #ifdef _WIN64
-        // (not found in the 64-bit game yet, and never asked for there: Ported::Demo is off, so nothing rewinds)
-        (void)function;
-        LOG_ERROR("IW4 rewind: CL_FirstSnapshot isn't there for the 64-bit game");
+        // (the 64-bit game's takes the local client as an ordinary argument)
+        GetConTimeJumpedPatch().Apply();
+        reinterpret_cast<void(__cdecl*)(std::int32_t)>(function)(0);
+        GetConTimeJumpedPatch().Revert();
 #else
         GetConTimeJumpedPatch().Apply();
         __asm
@@ -403,8 +425,9 @@ namespace IWXMVM::IW4::Hooks
         const auto cg = Addresses::ClientGlobals;
         at(cg + Structures::ClientGlobalsOffsets::LatestSnapshotNum) = 0;
         at(cg + Structures::ClientGlobalsOffsets::LatestSnapshotTime) = 0;
-        at(cg + Structures::ClientGlobalsOffsets::Snap) = 0;
-        at(cg + Structures::ClientGlobalsOffsets::NextSnap) = 0;
+        // (pointers: 8 bytes each on the 64-bit game)
+        *reinterpret_cast<void**>(cg + Structures::ClientGlobalsOffsets::Snap) = nullptr;
+        *reinterpret_cast<void**>(cg + Structures::ClientGlobalsOffsets::NextSnap) = nullptr;
         // (the gun in front of the view dips by how long ago the player landed: a landing still to come moved it away)
         at(cg + Structures::ClientGlobalsOffsets::LandTime) = 0;
 
@@ -431,7 +454,7 @@ namespace IWXMVM::IW4::Hooks
 
         // Where the game's own frame isn't hooked yet (the 64-bit game: Com_TimeScaleMsec isn't found), what that
         // hook does for the editor itself is done here: the frames are counted and the mouse changes hands
-        if (!Addresses::Com_TimeScaleMsec)
+        if (!Addresses::Com_TimeScaleMsec && !Addresses::CL_RunOncePerClientFrame)
         {
             ++mainThreadFrames;
             RawMouse::OnMainThreadFrame();
@@ -855,19 +878,28 @@ namespace IWXMVM::IW4::Hooks
     void Install()
     {
 #ifdef _WIN64
-        // The 64-bit game, so far: the mouse alone. The demo's time, the view and the scene come as their addresses
-        // are found (Addresses::Ported).
+        // The 64-bit game, so far: the mouse and the demo (its time, its file). The view and the scene come as their
+        // addresses are found (Addresses::Ported).
         (void)AfterCalcViewValues;
         (void)Com_TimeScaleMsec_Hook;
-        (void)CL_PlayDemo_f_Hook;
-        (void)FS_Read_Hook;
+        HookManager::CreateHook(Addresses::CL_RunOncePerClientFrame,
+                                reinterpret_cast<std::uintptr_t>(CL_RunOncePerClientFrame_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CL_RunOncePerClientFrame_Trampoline));
+        LOG_INFO("IW4 hooks (64-bit game): time (CL_RunOncePerClientFrame at {:X})",
+                 Addresses::CL_RunOncePerClientFrame);
         HookManager::CreateHook(Addresses::CL_MouseEvent, reinterpret_cast<std::uintptr_t>(CL_MouseEvent_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&CL_MouseEvent_Trampoline));
         HookManager::CreateHook(Addresses::IN_MouseEvent, reinterpret_cast<std::uintptr_t>(IN_MouseEvent_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&IN_MouseEvent_Trampoline));
-        LOG_INFO("IW4 hooks (64-bit game): mouse (CL_MouseEvent at {:X}, IN_MouseEvent at {:X}); the demo's time, the "
-                 "view and the scene aren't hooked yet",
+        LOG_INFO("IW4 hooks (64-bit game): mouse (CL_MouseEvent at {:X}, IN_MouseEvent at {:X})",
                  Addresses::CL_MouseEvent, Addresses::IN_MouseEvent);
+        HookManager::CreateHook(Addresses::CL_PlayDemo_f, reinterpret_cast<std::uintptr_t>(CL_PlayDemo_f_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CL_PlayDemo_f_Trampoline));
+        HookManager::CreateHook(Addresses::FS_Read, reinterpret_cast<std::uintptr_t>(FS_Read_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&FS_Read_Trampoline));
+        LOG_INFO("IW4 hooks (64-bit game): demo file (CL_PlayDemo_f at {:X}, FS_Read at {:X}); the view and the scene "
+                 "aren't hooked yet",
+                 Addresses::CL_PlayDemo_f, Addresses::FS_Read);
         return;
 #else
         HookManager::CreateHook(Addresses::Com_TimeScaleMsec, reinterpret_cast<std::uintptr_t>(Com_TimeScaleMsec_Hook),

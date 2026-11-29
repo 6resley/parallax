@@ -56,6 +56,8 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t Com_TimeScaleMsec = 0x60B380;
     // int CL_MouseEvent(int x, int y, int dx, int dy), cdecl (Game::CL_MouseEvent in the IW4x client): every mouse
     // movement, raw input's or not; returns whether the game wants the cursor kept in the middle of its window
+    // (the 64-bit game's stand-in for Com_TimeScaleMsec: not hooked on this one)
+    constexpr std::uintptr_t CL_RunOncePerClientFrame = 0;
     constexpr std::uintptr_t CL_MouseEvent = 0x4D7C50;
     // void IN_MouseEvent(int buttons), cdecl (Game::IN_MouseEvent): the mouse buttons held now, as bits
     constexpr std::uintptr_t IN_MouseEvent = 0x4C84D0;
@@ -228,18 +230,32 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t SvRunningDvarPointer = 0x141BD7910;
 
     constexpr std::uintptr_t CG_CalcViewValues = 0;
+    // The 64-bit game has no Com_TimeScaleMsec of its own: it is worked into Com_Frame_Try_Block_Function
+    // (0x1401F3E80, where com_timescale 0x141BD7908 and the timescale 0x141BD7978 are read). What that function then
+    // gives the client the frame's milliseconds with is hooked in its place:
     constexpr std::uintptr_t Com_TimeScaleMsec = 0;
+    // void CL_RunOncePerClientFrame(int msec, float frametimeBase): adds msec to cls.realtime (0x140C5AD3C) and keeps
+    // it as cls.frametime (0x140C5AD34). Its one caller is Com_Frame_Try_Block_Function, at 0x1401F43BB, once a
+    // frame on the game's main thread, with the frame's milliseconds after the timescale. Read from the executable
+    // on 2026-11-29.
+    constexpr std::uintptr_t CL_RunOncePerClientFrame = 0x1400FD390;
     constexpr std::uintptr_t CL_MouseEvent = 0x1400F7030;
     constexpr std::uintptr_t IN_MouseEvent = 0x1402A12F0;
 
-    constexpr std::uintptr_t CL_PlayDemo_f = 0;
+    // (the function IW4x's Theatre hooks two calls in, at 0x1400FC9F1 and 0x1400FCA36: it starts here, where the
+    // ".dm_%d" and "demos/%s" strings are used)
+    constexpr std::uintptr_t CL_PlayDemo_f = 0x1400FC960;
     constexpr std::uintptr_t FS_Read = 0x1402761D0;
-    constexpr std::uintptr_t CL_FirstSnapshot = 0;
-    constexpr std::uintptr_t CL_FirstSnapshot_ConTimeJumpedCall = 0;
+    // void CL_FirstSnapshot(int localClientNum): the function with the call of Con_TimeJumped (0x1400EDE60) that
+    // IW4x's Console hooks at 0x1400F475D; it sets the connection state to 9 and the client's clocks
+    constexpr std::uintptr_t CL_FirstSnapshot = 0x1400F46F0;
+    constexpr std::uintptr_t CL_FirstSnapshot_ConTimeJumpedCall = 0x1400F475D;
 
-    constexpr std::uintptr_t GameState = 0;
-    constexpr std::uint32_t GameStateSize = 4139 * 4 + 131072 + 4;
-    constexpr std::uintptr_t ClientSnapshots = 0;
+    // cls.cl_gameState (clientStatic_t + 0x40D40, gameState_t of 0x243D0 bytes: upstream's Structs.hpp)
+    constexpr std::uintptr_t GameState = 0x140C5AC20 + 0x40D40;
+    constexpr std::uint32_t GameStateSize = 0x243D0;
+    // cl.snapshots (clientActive_t + 0x87DC)
+    constexpr std::uintptr_t ClientSnapshots = 0x1406CCCC0 + 0x87DC;
     constexpr std::uintptr_t CompassActors = 0x140467D90;  // s_compassActors
     constexpr std::uint32_t CompassActorsSize = 26 * 0x3C;
     constexpr std::uintptr_t ClientGlobalsStatic = 0x140585390;  // cgsArray
@@ -288,7 +304,7 @@ namespace IWXMVM::IW4::Addresses
     namespace Ported
     {
 #ifdef _WIN64
-        constexpr bool Demo = false;    // the demo's clock, pause and speed, rewinding (Com_TimeScaleMsec, CL_PlayDemo_f)
+        constexpr bool Demo = true;     // the demo's clock, pause and speed, rewinding
         constexpr bool View = false;    // the editor's cameras, the sun, the fog (CG_CalcViewValues)
         constexpr bool Scene = false;   // props, actors, effects, bones (Props.cpp)
 #else

@@ -160,7 +160,14 @@ namespace IWXMVM::IW4::Structures
         std::int32_t demowaiting;
         void* demoread;
         std::int32_t demofile;
+#ifdef _WIN64
+        // (upstream's layout of the 64-bit game: the log's handle at 0x401B0, the frames at 0x401B8)
+        std::int32_t pad401AC;
         std::int32_t timeDemoLog;
+        std::int32_t pad401B4;
+#else
+        std::int32_t timeDemoLog;
+#endif
         std::int32_t timeDemoFrames;
         std::int32_t timeDemoStart;
         std::int32_t timeDemoPrev;
@@ -174,10 +181,11 @@ namespace IWXMVM::IW4::Structures
     static_assert(offsetof(clientConnection_t, demoName) == 0x40150);
     static_assert(offsetof(clientConnection_t, demoplaying) == 0x40194);
 #ifdef _WIN64
-    // (the same fields on the 64-bit game: the pointer among them is 8 bytes, and upstream has the last at 0x401C4,
-    // which this layout puts at 0x401BC. The time demo's fields aren't relied on there: Ported::Demo is off)
+    // (the same fields on the 64-bit game, where the pointer among them is 8 bytes: upstream's offsets)
     static_assert(offsetof(clientConnection_t, demoread) == 0x401A0);
     static_assert(offsetof(clientConnection_t, demofile) == 0x401A8);
+    static_assert(offsetof(clientConnection_t, timeDemoFrames) == 0x401B8);
+    static_assert(offsetof(clientConnection_t, timeDemoBaseTime) == 0x401C4);
 #else
     static_assert(offsetof(clientConnection_t, demofile) == 0x401A4);
     static_assert(offsetof(clientConnection_t, timeDemoBaseTime) == 0x401B8);
@@ -269,6 +277,17 @@ namespace IWXMVM::IW4::Structures
     {
         // (read from a demo playing in the owner's game, 2026-11-22: the snapshot's number and time, and pointers to
         // cg.activeSnapshots[0] and [1], which start at +0x3378)
+#ifdef _WIN64
+        // (the 64-bit game's, which upstream's Structs.hpp asserts: snap and nextSnap are pointers of 8 bytes)
+        constexpr std::uintptr_t LatestSnapshotNum = 0x3388;
+        constexpr std::uintptr_t LatestSnapshotTime = 0x338C;
+        constexpr std::uintptr_t Snap = 0x3390;
+        constexpr std::uintptr_t NextSnap = 0x3398;
+        constexpr std::uintptr_t LandTime = 0x6A798;
+        constexpr std::uintptr_t Time = 0x6A780;
+        constexpr std::uintptr_t Refdef = 0x6A7A0;
+        constexpr std::uintptr_t RefdefViewAngles = 0x6EEC8;
+#else
         constexpr std::uintptr_t LatestSnapshotNum = 0x3368;
         constexpr std::uintptr_t LatestSnapshotTime = 0x336C;
         constexpr std::uintptr_t Snap = 0x3370;
@@ -277,6 +296,7 @@ namespace IWXMVM::IW4::Structures
         constexpr std::uintptr_t Time = 0x6A758;
         constexpr std::uintptr_t Refdef = 0x6A778;
         constexpr std::uintptr_t RefdefViewAngles = 0x6E6D8;
+#endif
     }  // namespace ClientGlobalsOffsets
 
     inline refdef_t* GetRefdef()
