@@ -259,7 +259,9 @@ namespace IWXMVM::AnimationPackLogic
     bool Write(const Layout& layout, std::span<const std::uint8_t> parts, std::size_t stringCount, std::uint8_t* memory,
                const std::function<std::uint16_t(std::uint16_t)>& scriptString)
     {
-        static_assert(sizeof(std::uintptr_t) == 4, "the game's pointers are 32 bits");
+        // (the packs are laid out for a game with 32-bit pointers: none is written into a 64-bit one, IW4x's x64)
+        if (sizeof(std::uintptr_t) != 4)
+            return false;
         std::memset(memory, 0, layout.size);
         for (const auto& piece : layout.pieces)
             std::memcpy(memory + piece.to, parts.data() + piece.from, piece.size);

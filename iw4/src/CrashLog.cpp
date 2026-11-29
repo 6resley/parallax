@@ -93,20 +93,34 @@ namespace IWXMVM::IW4::CrashLog
 
             SYSTEMTIME time{};
             GetLocalTime(&time);
+            // (the instruction and the stack, by the names the 32-bit and the 64-bit game have for them)
+#ifdef _WIN64
+            const std::uintptr_t ip = context->Rip, sp = context->Rsp;
+#else
+            const std::uintptr_t ip = context->Eip, sp = context->Esp;
+#endif
+            using Wide = unsigned long long;
             char where[320] = "not in a module";
-            Describe(context->Eip, where, sizeof(where));
+            Describe(ip, where, sizeof(where));
 
-            Write(file, "\r\n==== %04u-%02u-%02u %02u:%02u:%02u.%03u  fault %08X at %08X (%s), thread %u ====\r\n",
+            Write(file, "\r\n==== %04u-%02u-%02u %02u:%02u:%02u.%03u  fault %08X at %08llX (%s), thread %u ====\r\n",
                   time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds,
-                  record->ExceptionCode, context->Eip, where, GetCurrentThreadId());
+                  record->ExceptionCode, static_cast<Wide>(ip), where, GetCurrentThreadId());
             if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2)
-                Write(file, "%s address %08X\r\n",
+                Write(file, "%s address %08llX\r\n",
                       record->ExceptionInformation[0] == 0   ? "reading"
                       : record->ExceptionInformation[0] == 1 ? "writing"
                                                              : "executing",
-                      static_cast<unsigned>(record->ExceptionInformation[1]));
+                      static_cast<Wide>(record->ExceptionInformation[1]));
+#ifdef _WIN64
+            Write(file, "rax %016llX rbx %016llX rcx %016llX rdx %016llX\r\nrsi %016llX rdi %016llX rbp %016llX rsp "
+                        "%016llX\r\nr8  %016llX r9  %016llX r10 %016llX r11 %016llX\r\n",
+                  context->Rax, context->Rbx, context->Rcx, context->Rdx, context->Rsi, context->Rdi, context->Rbp,
+                  context->Rsp, context->R8, context->R9, context->R10, context->R11);
+#else
             Write(file, "eax %08X ebx %08X ecx %08X edx %08X esi %08X edi %08X ebp %08X esp %08X\r\n", context->Eax,
                   context->Ebx, context->Ecx, context->Edx, context->Esi, context->Edi, context->Ebp, context->Esp);
+#endif
             Write(file, "the mod: %s\r\n", note[0] ? note : "(nothing noted)");
 
             // the game: whether a demo plays, the connection's state, the client's time and the client game's snapshot
@@ -115,14 +129,16 @@ namespace IWXMVM::IW4::CrashLog
                         "cg.snap %08X, cg.nextSnap %08X, server commands %d/%d\r\n",
                   connection->demoplaying, static_cast<int>(Structures::GetClientUIActive()->connectionState),
                   Structures::GetServerTime(), Structures::GetSnapServerTime(),
+                  // (the 32-bit game's offsets: on the 64-bit one, until its own are found, what these print isn't
+                  // those pointers)
                   *reinterpret_cast<unsigned*>(Addresses::ClientGlobals + Structures::ClientGlobalsOffsets::Snap),
                   *reinterpret_cast<unsigned*>(Addresses::ClientGlobals + Structures::ClientGlobalsOffsets::NextSnap),
                   connection->lastExecutedServerCommand, connection->serverCommandSequence);
 
             // the code at the fault, for telling the instruction
-            if (IsReadable(context->Eip, 16))
+            if (IsReadable(ip, 16))
             {
-                const auto code = reinterpret_cast<const std::uint8_t*>(context->Eip);
+                const auto code = reinterpret_cast<const std::uint8_t*>(ip);
                 Write(file, "code: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\r\n",
                       code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7], code[8], code[9],
                       code[10], code[11], code[12], code[13], code[14], code[15]);
@@ -131,15 +147,16 @@ namespace IWXMVM::IW4::CrashLog
             // The stack's words that point into a module's code: mostly return addresses, so roughly who called whom
             Write(file, "stack:\r\n");
             int found = 0;
-            for (std::uintptr_t at = context->Esp; found < 40 && at < context->Esp + 0x2000; at += sizeof(std::uint32_t))
+            for (std::uintptr_t at = sp; found < 40 && at < sp + 0x2000; at += sizeof(std::uintptr_t))
             {
-                if (!IsReadable(at, sizeof(std::uint32_t)))
+                if (!IsReadable(at, sizeof(std::uintptr_t)))
                     break;
-                const auto value = *reinterpret_cast<const std::uint32_t*>(at);
+                const auto value = *reinterpret_cast<const std::uintptr_t*>(at);
                 char text[320];
                 if (value >= 0x10000 && Describe(value, text, sizeof(text)))
                 {
-                    Write(file, "  esp+%04X  %08X  %s\r\n", static_cast<unsigned>(at - context->Esp), value, text);
+                    Write(file, "  sp+%04X  %08llX  %s\r\n", static_cast<unsigned>(at - sp), static_cast<Wide>(value),
+                          text);
                     ++found;
                 }
             }

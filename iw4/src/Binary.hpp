@@ -16,6 +16,27 @@ namespace IWXMVM::IW4::Binary
         if (base != Addresses::ImageBase)
             return std::format("the game's executable is loaded at {:X}, not at {:X}", base, Addresses::ImageBase);
 
+#ifdef _WIN64
+        // The 64-bit game (IW4x r5444): told apart by its header alone. Its functions' first bytes aren't compared,
+        // as IW4x's own hooks on them differ from build to build of IW4x; the link time says which executable the
+        // addresses are for.
+        const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64)
+            return "the game's executable isn't 64-bit";
+
+        const auto entryPoint = base + nt->OptionalHeader.AddressOfEntryPoint;
+        if (entryPoint != Addresses::EntryPoint)
+            return std::format("the executable's entry point is {:X}, not {:X}", entryPoint, Addresses::EntryPoint);
+
+        if (nt->FileHeader.TimeDateStamp != Addresses::LinkTimestamp)
+            return std::format("the executable was linked at {:08X}, not {:08X}: another build of the game",
+                               nt->FileHeader.TimeDateStamp, Addresses::LinkTimestamp);
+
+        static constexpr char NAME[] = "iw4mp_steam.exe";
+        if (std::memcmp(reinterpret_cast<const void*>(Addresses::BinaryName), NAME, sizeof(NAME)) != 0)
+            return "the executable doesn't name itself iw4mp_steam.exe";
+#else
         const auto dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
         const auto nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
         if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386)
@@ -70,6 +91,8 @@ namespace IWXMVM::IW4::Binary
                                    prologue.name, prologue.address, found[0], found[1], found[2], found[3], found[4]);
             }
         }
+
+#endif
 
         return {};
     }

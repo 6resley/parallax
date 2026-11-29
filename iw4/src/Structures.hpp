@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "StdInclude.hpp"
 #include "Addresses.hpp"
 
@@ -36,19 +36,33 @@ namespace IWXMVM::IW4::Structures
     struct dvar_t
     {
         const char* name;
+#ifndef _WIN64
         const char* description;
+#endif
         unsigned int flags;
         dvar_type type;
         bool modified;
         DvarValue current;
         DvarValue latched;
         DvarValue reset;
+#ifdef _WIN64
+        char domain[16];
+#else
         char domain[8];
+#endif
         void* domainFunc;
         dvar_t* hashNext;
     };
+#ifdef _WIN64
+    // (the 64-bit game's, as the IW4x client's Structs.hpp has it at r5444: its flags at 0x8, its type at 0xC)
+    static_assert(sizeof(dvar_t) == 0x60);
+    static_assert(offsetof(dvar_t, flags) == 0x8);
+    static_assert(offsetof(dvar_t, current) == 0x10);
+    static_assert(offsetof(dvar_t, latched) == 0x20);
+#else
     static_assert(sizeof(dvar_t) == 0x50);
     static_assert(offsetof(dvar_t, current) == 0x10);
+#endif
 
     enum connstate_t : std::int32_t
     {
@@ -74,6 +88,18 @@ namespace IWXMVM::IW4::Structures
         bool cgameInitialized;
         bool cgameInitCalled;
         bool mapPreloaded;
+#ifdef _WIN64
+        // (the 64-bit game's sizes and offsets, from the IW4x client's Structs.hpp at r5444)
+        unsigned char pad0[0xB3B];
+        std::int32_t keyCatchers;
+        bool displayHUDWithKeycatchUI;
+        connstate_t connectionState;
+        unsigned char pad1[0x144];
+    };
+    static_assert(sizeof(clientUIActive_t) == 0xC90);
+    static_assert(offsetof(clientUIActive_t, keyCatchers) == 0xB40);
+    static_assert(offsetof(clientUIActive_t, connectionState) == 0xB48);
+#else
         unsigned char pad0[0x9AB];
         std::int32_t keyCatchers;
         bool displayHUDWithKeycatchUI;
@@ -83,6 +109,7 @@ namespace IWXMVM::IW4::Structures
     static_assert(sizeof(clientUIActive_t) == 0xAF4);
     static_assert(offsetof(clientUIActive_t, keyCatchers) == 0x9B0);
     static_assert(offsetof(clientUIActive_t, connectionState) == 0x9B8);
+#endif
 
     enum netadrtype_t : std::int32_t
     {
@@ -146,8 +173,15 @@ namespace IWXMVM::IW4::Structures
     static_assert(offsetof(clientConnection_t, serverCommands) == 0x20148);
     static_assert(offsetof(clientConnection_t, demoName) == 0x40150);
     static_assert(offsetof(clientConnection_t, demoplaying) == 0x40194);
+#ifdef _WIN64
+    // (the same fields on the 64-bit game: the pointer among them is 8 bytes, and upstream has the last at 0x401C4,
+    // which this layout puts at 0x401BC. The time demo's fields aren't relied on there: Ported::Demo is off)
+    static_assert(offsetof(clientConnection_t, demoread) == 0x401A0);
+    static_assert(offsetof(clientConnection_t, demofile) == 0x401A8);
+#else
     static_assert(offsetof(clientConnection_t, demofile) == 0x401A4);
     static_assert(offsetof(clientConnection_t, timeDemoBaseTime) == 0x401B8);
+#endif
 
     struct WinVars_t
     {
@@ -161,7 +195,11 @@ namespace IWXMVM::IW4::Structures
         HHOOK lowLevelKeyboardHook;
         std::uint32_t sysMsgTime;
     };
+#ifdef _WIN64
+    static_assert(offsetof(WinVars_t, hWnd) == 0x10);
+#else
     static_assert(offsetof(WinVars_t, hWnd) == 0x8);
+#endif
 
     // clientActive_t, as far as the module reads it: the demo's clock. After a bool and an int comes the latest
     // snapshot (clSnapshot_t, 0x314C bytes, a playerState_s of 0x311C first), then a bool and the time.

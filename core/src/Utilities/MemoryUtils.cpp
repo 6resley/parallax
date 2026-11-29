@@ -9,7 +9,7 @@ namespace IWXMVM::MemoryUtils
             module = (std::uintptr_t)GetModuleHandle(NULL);
 
         PIMAGE_DOS_HEADER header = (PIMAGE_DOS_HEADER)module;
-        PIMAGE_NT_HEADERS ntHeader = (PIMAGE_NT_HEADERS)((DWORD)module + header->e_lfanew);
+        PIMAGE_NT_HEADERS ntHeader = (PIMAGE_NT_HEADERS)(module + header->e_lfanew);
 
         SIZE_T size = ntHeader->OptionalHeader.SizeOfImage;
         DWORD oldProtect;

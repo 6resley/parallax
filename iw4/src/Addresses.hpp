@@ -10,6 +10,7 @@
 
 namespace IWXMVM::IW4::Addresses
 {
+#ifndef _WIN64
     // ---- what the executable is told apart by ----------------------------------------------------------------------
 
     constexpr std::uintptr_t ImageBase = 0x400000;
@@ -196,4 +197,104 @@ namespace IWXMVM::IW4::Addresses
     constexpr std::uintptr_t ClientStatic = 0xA7FE90;
     // cg_s cgArray[1]
     constexpr std::uintptr_t ClientGlobals = 0x7F0F78;
+#else
+    // ==== the 64-bit game =========================================================================================
+    // IW4x r5444 (2026-11-29) runs a 64-bit executable (iw4x.exe: the game's iw4mp_steam.exe build linked 2026-08-13,
+    // image base 0x140000000, not relocated). The addresses are the IW4x client's own for it, by the same names as
+    // the 32-bit ones above: https://github.com/iw4x/iw4x-client at tag r5444, src/Game. One that is 0 has no name
+    // there and isn't found in the executable yet: what needs it is off (see Ported below).
+
+    constexpr std::uintptr_t ImageBase = 0x140000000;
+    // (DllMain.cpp hooks it: Utils::Hook(0x1402FC0A4, Main::EntryPoint))
+    constexpr std::uintptr_t EntryPoint = 0x1402FC0A4;
+    // "iw4mp_steam.exe" (BASEGAME_NAME on x64, which DllMain.cpp checks at this address)
+    constexpr std::uintptr_t BinaryName = 0x140377ED8;
+    // the executable's link time (its PE header's TimeDateStamp), read from the owner's iw4x.exe on 2026-11-29
+    constexpr std::uint32_t LinkTimestamp = 0x6A7DB11D;
+
+    constexpr std::uintptr_t D3D9DevicePointer = 0x148CC4A70;  // dx_ptr
+    // (Components::Window: MessageHandler passes on to Call(0x1402A90A0), "MainWndProc")
+    constexpr std::uintptr_t MainWndProc = 0x1402A90A0;
+    // The window's procedure isn't read from the code here: IW4x displaces the instruction that loads it
+    // (Utils::Hook::Displace(0x1402A4383, ...)), so the window is asked for the one it has (IW4Interface::GetWndProc)
+    constexpr std::uintptr_t WndProcPointer = 0;
+    constexpr std::uintptr_t WinVars = 0x14678C000;  // g_wv
+
+    constexpr std::uintptr_t Cbuf_AddText = 0x1401E6A10;
+    constexpr std::uintptr_t Dvar_FindVar = 0x140283520;
+    constexpr std::uintptr_t Dvar_SetString = 0x140285F30;
+    constexpr std::uintptr_t FsGameDvarPointer = 0x146642A08;  // fs_gameDirVar
+    // const dvar_t** sv_running (Game/Dvars.cpp)
+    constexpr std::uintptr_t SvRunningDvarPointer = 0x141BD7910;
+
+    constexpr std::uintptr_t CG_CalcViewValues = 0;
+    constexpr std::uintptr_t Com_TimeScaleMsec = 0;
+    constexpr std::uintptr_t CL_MouseEvent = 0x1400F7030;
+    constexpr std::uintptr_t IN_MouseEvent = 0x1402A12F0;
+
+    constexpr std::uintptr_t CL_PlayDemo_f = 0;
+    constexpr std::uintptr_t FS_Read = 0x1402761D0;
+    constexpr std::uintptr_t CL_FirstSnapshot = 0;
+    constexpr std::uintptr_t CL_FirstSnapshot_ConTimeJumpedCall = 0;
+
+    constexpr std::uintptr_t GameState = 0;
+    constexpr std::uint32_t GameStateSize = 4139 * 4 + 131072 + 4;
+    constexpr std::uintptr_t ClientSnapshots = 0;
+    constexpr std::uintptr_t CompassActors = 0x140467D90;  // s_compassActors
+    constexpr std::uint32_t CompassActorsSize = 26 * 0x3C;
+    constexpr std::uintptr_t ClientGlobalsStatic = 0x140585390;  // cgsArray
+
+    constexpr std::uintptr_t Com_GetClientDObj = 0x1401FB900;
+    constexpr std::uintptr_t DObjGetBoneIndex = 0x1402AA690;  // (CG_GetBoneIndex upstream, by the 32-bit address)
+    constexpr std::uintptr_t SL_FindString = 0x14021FE40;
+    constexpr std::uintptr_t SL_ConvertToString = 0x14021FB90;
+    constexpr std::uintptr_t CG_DObjGetWorldBoneMatrix = 0;
+    constexpr std::uintptr_t Entities = 0x14059C9A0;  // cg_entitiesArray
+
+    constexpr std::uintptr_t Com_ClientDObjCreate = 0;
+    constexpr std::uintptr_t Com_SafeClientDObjFree = 0;
+    constexpr std::uintptr_t ClientObjMap = 0;
+    constexpr std::uintptr_t FreeDObjCount = 0;
+    constexpr std::uintptr_t R_AddDObjToScene = 0;
+    constexpr std::uintptr_t R_LinkDObjEntity = 0;
+    constexpr std::uintptr_t R_UnlinkEntity = 0;
+    constexpr std::uintptr_t XAnimCreateTree = 0;
+    constexpr std::uintptr_t XAnimFreeTree = 0;
+    constexpr std::uintptr_t XAnimSetCompleteGoalWeight = 0;
+    constexpr std::uintptr_t XAnimSetTime = 0;
+
+    constexpr std::uintptr_t CG_PlayBoltedEffect = 0x1400AF2A0;
+    constexpr std::uintptr_t FX_PlayOrientedEffect = 0x140158630;
+    constexpr std::uintptr_t GfxWorldPtr = 0x148CCA620;  // (gameWorld upstream, by the 32-bit address: not checked)
+    constexpr std::uintptr_t CG_SpawnTracer = 0;
+    constexpr std::uintptr_t BG_GetWeaponDef = 0x14009C880;
+    constexpr std::uintptr_t CgTime = 0;
+    constexpr std::uintptr_t Com_PickSoundAlias = 0;
+    constexpr std::uintptr_t SND_PlaySoundAlias = 0;
+    constexpr std::uintptr_t SceneDObjCount = 0;
+    constexpr std::uintptr_t SceneModelCount = 0;
+    constexpr std::uintptr_t CG_LocationalTrace = 0x1400CA0A0;
+    constexpr std::uintptr_t DB_EnumXAssets = 0x14012D240;
+
+    constexpr std::uintptr_t ClientUIActives = 0x1406CC030;
+    constexpr std::uintptr_t ClientConnections = 0x140BF9620;
+    constexpr std::uintptr_t ClientActive = 0x1406CCCC0;  // clients
+    constexpr std::uintptr_t ClientStatic = 0x140C5AC20;  // cls
+    constexpr std::uintptr_t ClientGlobals = 0x140474820;  // cgArray
+#endif
+
+    // What of the module works on this build. The 32-bit game has all of it; on the 64-bit one a part is on once
+    // every address and offset it needs is found and it has run in the owner's game.
+    namespace Ported
+    {
+#ifdef _WIN64
+        constexpr bool Demo = false;    // the demo's clock, pause and speed, rewinding (Com_TimeScaleMsec, CL_PlayDemo_f)
+        constexpr bool View = false;    // the editor's cameras, the sun, the fog (CG_CalcViewValues)
+        constexpr bool Scene = false;   // props, actors, effects, bones (Props.cpp)
+#else
+        constexpr bool Demo = true;
+        constexpr bool View = true;
+        constexpr bool Scene = true;
+#endif
+    }  // namespace Ported
 }  // namespace IWXMVM::IW4::Addresses

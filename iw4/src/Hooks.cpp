@@ -214,6 +214,9 @@ namespace IWXMVM::IW4::Hooks
 
     std::optional<Types::Fog> GetMapFog()
     {
+        // (the renderer's fogs aren't found in the 64-bit game yet)
+        if (!Addresses::Ported::View)
+            return std::nullopt;
         return Fog::GetMap();
     }
 
@@ -349,6 +352,11 @@ namespace IWXMVM::IW4::Hooks
     {
         static std::uintptr_t function = Addresses::CL_FirstSnapshot;
 
+#ifdef _WIN64
+        // (not found in the 64-bit game yet, and never asked for there: Ported::Demo is off, so nothing rewinds)
+        (void)function;
+        LOG_ERROR("IW4 rewind: CL_FirstSnapshot isn't there for the 64-bit game");
+#else
         GetConTimeJumpedPatch().Apply();
         __asm
         {
@@ -358,12 +366,15 @@ namespace IWXMVM::IW4::Hooks
             popad
         }
         GetConTimeJumpedPatch().Revert();
+#endif
     }
 
     // What the client keeps of the demo's time, put back to before its first snapshot. The demo's file is at its
     // first snapshot again when core calls this, and CL_FirstSnapshot follows.
     void ResetClientData(std::int32_t serverTime)
     {
+        if (!Addresses::Ported::Demo)
+            return;
         const auto at = [](std::uintptr_t address) -> std::int32_t& { return *reinterpret_cast<std::int32_t*>(address); };
 
         // the snapshots kept are from later in the demo: none may be taken as the base of one read again
@@ -418,6 +429,14 @@ namespace IWXMVM::IW4::Hooks
         else
             SeekPicture::OnEditorFrame();
 
+        // Where the game's own frame isn't hooked yet (the 64-bit game: Com_TimeScaleMsec isn't found), what that
+        // hook does for the editor itself is done here: the frames are counted and the mouse changes hands
+        if (!Addresses::Com_TimeScaleMsec)
+        {
+            ++mainThreadFrames;
+            RawMouse::OnMainThreadFrame();
+        }
+
         const auto thread = GetCurrentThreadId();
         if (editorThreadId.exchange(thread) != thread)
         {
@@ -466,7 +485,9 @@ namespace IWXMVM::IW4::Hooks
             std::uint32_t spotShadowIndex;
             void* def;
         };
+#ifndef _WIN64
         static_assert(sizeof(GfxLight) == 0x40);
+#endif
 
         std::mutex mutex;
         // the game's own sun as it was last seen, and the editor's once it differs from that
@@ -655,6 +676,7 @@ namespace IWXMVM::IW4::Hooks
     // CG_CalcViewValues takes the local client in edi and nothing on the stack, so the game's function is called as
     // it was (no register touched before it), and what follows keeps every register and flag for the caller
     std::uintptr_t CG_CalcViewValues_Trampoline = 0;
+#ifndef _WIN64
     void __declspec(naked) CG_CalcViewValues_Hook()
     {
         __asm
@@ -668,6 +690,7 @@ namespace IWXMVM::IW4::Hooks
             ret
         }
     }
+#endif
 
     void OnCameraChanged()
     {
@@ -831,6 +854,22 @@ namespace IWXMVM::IW4::Hooks
 
     void Install()
     {
+#ifdef _WIN64
+        // The 64-bit game, so far: the mouse alone. The demo's time, the view and the scene come as their addresses
+        // are found (Addresses::Ported).
+        (void)AfterCalcViewValues;
+        (void)Com_TimeScaleMsec_Hook;
+        (void)CL_PlayDemo_f_Hook;
+        (void)FS_Read_Hook;
+        HookManager::CreateHook(Addresses::CL_MouseEvent, reinterpret_cast<std::uintptr_t>(CL_MouseEvent_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&CL_MouseEvent_Trampoline));
+        HookManager::CreateHook(Addresses::IN_MouseEvent, reinterpret_cast<std::uintptr_t>(IN_MouseEvent_Hook),
+                                reinterpret_cast<std::uintptr_t*>(&IN_MouseEvent_Trampoline));
+        LOG_INFO("IW4 hooks (64-bit game): mouse (CL_MouseEvent at {:X}, IN_MouseEvent at {:X}); the demo's time, the "
+                 "view and the scene aren't hooked yet",
+                 Addresses::CL_MouseEvent, Addresses::IN_MouseEvent);
+        return;
+#else
         HookManager::CreateHook(Addresses::Com_TimeScaleMsec, reinterpret_cast<std::uintptr_t>(Com_TimeScaleMsec_Hook),
                                 reinterpret_cast<std::uintptr_t*>(&Com_TimeScaleMsec_Trampoline));
         LOG_INFO("IW4 hooks: time (Com_TimeScaleMsec at {:X})", Addresses::Com_TimeScaleMsec);
@@ -854,5 +893,6 @@ namespace IWXMVM::IW4::Hooks
                  Addresses::FS_Read);
 
         Props::Initialize();
+#endif
     }
 }  // namespace IWXMVM::IW4::Hooks

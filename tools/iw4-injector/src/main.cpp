@@ -31,14 +31,32 @@ namespace
     constexpr wchar_t GAME_IMAGE_NAME[] = L"iw4x.exe";
     constexpr wchar_t DLL_NAME[] = L"IW4iris.dll";
 
-    constexpr std::uint32_t BINARY_NAME = 0x6F9358;
+#ifdef _WIN64
+    // The 64-bit game (IW4x r5444 and later): the IW4x client's own addresses for it, as in iw4/src/Addresses.hpp.
+    // A 64-bit game takes a 64-bit DLL from a 64-bit injector, and the 32-bit game a 32-bit one.
+    constexpr wchar_t PLATFORM_DIRECTORY[] = L"x64";
+    constexpr char GAME_BITS[] = "64-bit";
+    constexpr DWORD MODULE_LIST = LIST_MODULES_64BIT;
+    constexpr std::uintptr_t BINARY_NAME = 0x140377ED8;
+    constexpr char BINARY_NAME_TEXT[] = "iw4mp_steam.exe";
+    constexpr std::uintptr_t D3D9_DEVICE_POINTER = 0x148CC4A70;
+    constexpr std::uintptr_t CONNECTION_STATE = 0x1406CC030 + 0xB48;
+    constexpr std::uintptr_t SERVER_ADDRESS_TYPE = 0x140BF9620 + 0x10;
+    constexpr std::uintptr_t DEMO_PLAYING = 0x140BF9620 + 0x40194;
+    constexpr std::uintptr_t SV_RUNNING_DVAR = 0x141BD7910;
+#else
+    constexpr wchar_t PLATFORM_DIRECTORY[] = L"Win32";
+    constexpr char GAME_BITS[] = "32-bit";
+    constexpr DWORD MODULE_LIST = LIST_MODULES_32BIT;
+    constexpr std::uintptr_t BINARY_NAME = 0x6F9358;
     constexpr char BINARY_NAME_TEXT[] = "iw4mp_ceg.exe";
-    constexpr std::uint32_t D3D9_DEVICE_POINTER = 0x66DEF88;
-    constexpr std::uint32_t CONNECTION_STATE = 0xB2BB88 + 0x9B8;
-    constexpr std::uint32_t SERVER_ADDRESS_TYPE = 0xA1E878 + 0x10;
-    constexpr std::uint32_t DEMO_PLAYING = 0xA1E878 + 0x40194;
-    constexpr std::uint32_t SV_RUNNING_DVAR = 0x1AD7934;
-    constexpr std::uint32_t DVAR_CURRENT = 0x10;
+    constexpr std::uintptr_t D3D9_DEVICE_POINTER = 0x66DEF88;
+    constexpr std::uintptr_t CONNECTION_STATE = 0xB2BB88 + 0x9B8;
+    constexpr std::uintptr_t SERVER_ADDRESS_TYPE = 0xA1E878 + 0x10;
+    constexpr std::uintptr_t DEMO_PLAYING = 0xA1E878 + 0x40194;
+    constexpr std::uintptr_t SV_RUNNING_DVAR = 0x1AD7934;
+#endif
+    constexpr std::uintptr_t DVAR_CURRENT = 0x10;
     constexpr std::int32_t CA_CONNECTING = 3;
     constexpr std::int32_t NA_LOOPBACK = 2;
 
@@ -78,11 +96,11 @@ namespace
         return found;
     }
 
-    template <typename T> std::optional<T> Read(HANDLE process, std::uint32_t address)
+    template <typename T> std::optional<T> Read(HANDLE process, std::uintptr_t address)
     {
         T value{};
         SIZE_T read = 0;
-        if (!ReadProcessMemory(process, reinterpret_cast<LPCVOID>(static_cast<std::uintptr_t>(address)), &value,
+        if (!ReadProcessMemory(process, reinterpret_cast<LPCVOID>(address), &value,
                                sizeof(T), &read) ||
             read != sizeof(T))
             return std::nullopt;
@@ -93,7 +111,7 @@ namespace
     {
         HMODULE modules[2048];
         DWORD bytes = 0;
-        if (!EnumProcessModulesEx(process, modules, sizeof(modules), &bytes, LIST_MODULES_32BIT))
+        if (!EnumProcessModulesEx(process, modules, sizeof(modules), &bytes, MODULE_LIST))
             return false;
         const auto count = std::min<std::size_t>(bytes / sizeof(HMODULE), std::size(modules));
         for (std::size_t i = 0; i < count; ++i)
@@ -116,7 +134,8 @@ namespace
         const auto solutionDirectory = exeDirectory.parent_path().parent_path().parent_path().parent_path();
 
         for (const auto& candidate :
-             {solutionDirectory / "iw4" / "bin" / "Win32" / configuration / DLL_NAME, exeDirectory / DLL_NAME})
+             {solutionDirectory / "iw4" / "bin" / PLATFORM_DIRECTORY / configuration / DLL_NAME,
+              exeDirectory / DLL_NAME})
         {
             std::error_code ignored;
             if (std::filesystem::is_regular_file(candidate, ignored))
@@ -131,7 +150,7 @@ namespace
         const auto state = Read<std::int32_t>(process, CONNECTION_STATE);
         const auto demoPlaying = Read<std::int32_t>(process, DEMO_PLAYING);
         const auto addressType = Read<std::int32_t>(process, SERVER_ADDRESS_TYPE);
-        const auto sv_running = Read<std::uint32_t>(process, SV_RUNNING_DVAR);
+        const auto sv_running = Read<std::uintptr_t>(process, SV_RUNNING_DVAR);
         if (!state || !demoPlaying || !addressType || !sv_running)
             return "Could not read the game's state.";
 
@@ -193,7 +212,7 @@ namespace
 
         if (moduleHandle == 0)
         {
-            error = "The game could not load the DLL. Check that the Visual C++ 2015-2022 x86 redistributable and the "
+            error = "The game could not load the DLL. Check that the Visual C++ 2015-2022 redistributable and the "
                     "DirectX June 2010 runtime are installed.";
             return false;
         }
@@ -308,20 +327,25 @@ namespace
         }
         std::printf("Found the game: %ls (process %lu)\n", ImagePathOf(process).c_str(), processId);
 
+        // (a 32-bit process on 64-bit Windows runs under WOW64)
         BOOL wow64 = FALSE;
-        if (!IsWow64Process(process, &wow64) || !wow64)
+        const bool gameIs32Bit = IsWow64Process(process, &wow64) && wow64;
+        if (gameIs32Bit != (sizeof(void*) == 4))
         {
-            std::printf("That game is not a 32-bit process, so it is not the iw4x.exe IW4iris supports.\n");
+            std::printf("That game is a %s process and this is the %s IW4iris: use the %s injector and DLL for it "
+                        "(tools\\bin\\%s\\Release\\iw4-injector.exe).\n",
+                        gameIs32Bit ? "32-bit" : "64-bit", GAME_BITS, gameIs32Bit ? "32-bit" : "64-bit",
+                        gameIs32Bit ? "Win32" : "x64");
             return 1;
         }
 
         char binaryName[sizeof(BINARY_NAME_TEXT)]{};
         SIZE_T read = 0;
-        if (!ReadProcessMemory(process, reinterpret_cast<LPCVOID>(static_cast<std::uintptr_t>(BINARY_NAME)),
-                               binaryName, sizeof(binaryName), &read) ||
+        if (!ReadProcessMemory(process, reinterpret_cast<LPCVOID>(BINARY_NAME), binaryName, sizeof(binaryName),
+                               &read) ||
             read != sizeof(binaryName) || std::memcmp(binaryName, BINARY_NAME_TEXT, sizeof(binaryName)) != 0)
         {
-            std::printf("That executable is not the iw4x.exe IW4iris supports (Modern Warfare 2 1.2.159).\n");
+            std::printf("That executable is not the %s iw4x.exe IW4iris supports.\n", GAME_BITS);
             return 1;
         }
 
@@ -331,11 +355,11 @@ namespace
             return 0;
         }
 
-        if (!Read<std::uint32_t>(process, D3D9_DEVICE_POINTER).value_or(0))
+        if (!Read<std::uintptr_t>(process, D3D9_DEVICE_POINTER).value_or(0))
         {
             std::printf("Waiting for the game to start its renderer...\n");
             waited = true;
-            while (!Read<std::uint32_t>(process, D3D9_DEVICE_POINTER).value_or(0))
+            while (!Read<std::uintptr_t>(process, D3D9_DEVICE_POINTER).value_or(0))
             {
                 if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0)
                 {

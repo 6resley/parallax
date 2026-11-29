@@ -207,6 +207,39 @@ namespace IWXMVM::IW4
         uintptr_t GetWndProc() final
         {
             static const uintptr_t wndProc = [] {
+#ifdef _WIN64
+                // The 64-bit game: the procedure the window has now, which is IW4x's handler behind the relay it
+                // puts in the game's code (Components::Window, Utils::Hook::Displace at 0x1402A4383)
+                const auto window = Structures::GetWinVars()->hWnd;
+                // (asked for the way the window was made, ANSI or Unicode: asked the other way Windows gives a handle
+                // that stands for the procedure, not its address. It gave FFFF0C3F, and hooking that ended the game,
+                // 2026-11-29.)
+                auto current = window ? static_cast<uintptr_t>(IsWindowUnicode(window)
+                                                                   ? GetWindowLongPtrW(window, GWLP_WNDPROC)
+                                                                   : GetWindowLongPtrA(window, GWLP_WNDPROC))
+                                      : uintptr_t{0};
+                MEMORY_BASIC_INFORMATION memory{};
+                const bool isCode = current && VirtualQuery(reinterpret_cast<const void*>(current), &memory,
+                                                            sizeof(memory)) == sizeof(memory) &&
+                                    memory.State == MEM_COMMIT &&
+                                    (memory.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                                                       PAGE_EXECUTE_WRITECOPY)) != 0;
+                if (!isCode)
+                {
+                    LOG_WARN("IW4: the window says its procedure is {:X}, which isn't code: hooking the game's own",
+                             current);
+                    current = 0;
+                }
+                HMODULE owner = nullptr;
+                char ownerPath[MAX_PATH]{};
+                if (current && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                                      GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                                  reinterpret_cast<const char*>(current), &owner))
+                    GetModuleFileNameA(owner, ownerPath, MAX_PATH);
+                LOG_INFO("IW4: the window's procedure is at {:X} ({}); the game's own is at {:X}", current,
+                         ownerPath[0] ? ownerPath : "in no module", Addresses::MainWndProc);
+                return current ? current : static_cast<uintptr_t>(Addresses::MainWndProc);
+#else
                 const auto registered = *reinterpret_cast<const uintptr_t*>(Addresses::WndProcPointer);
 
                 HMODULE module = nullptr;
@@ -225,6 +258,7 @@ namespace IWXMVM::IW4
                          "game's own at {:X}",
                          registered, Addresses::MainWndProc);
                 return static_cast<uintptr_t>(Addresses::MainWndProc);
+#endif
             }();
             return wndProc;
         }
@@ -516,7 +550,7 @@ namespace IWXMVM::IW4
         // it catch up to the time asked for.
         bool CanRewind() final
         {
-            return Demo::IsReadByCore();
+            return Addresses::Ported::Demo && Demo::IsReadByCore();
         }
 
         // A second of the demo a frame. The game crashed when it was given ten minutes of an 18-minute Search and
@@ -580,6 +614,9 @@ namespace IWXMVM::IW4
         Types::Features GetSupportedFeatures() final
         {
             // (the Actors tab, for its props alone so far: see Props.hpp)
+            // (none of it on the 64-bit game yet)
+            if (!Addresses::Ported::Scene)
+                return static_cast<Types::Features>(0);
             return static_cast<Types::Features>(Types::Features_Actors | Types::Features_Fog |
                                                 Types::Features_ActorPose);
         }
@@ -760,7 +797,7 @@ namespace IWXMVM::IW4
         std::vector<Types::Entity> GetEntities() final
         {
             std::vector<Types::Entity> entities;
-            if (!Demo::IsActive())
+            if (!Demo::IsActive() || !Addresses::Ported::Scene)
                 return entities;
 
             for (std::size_t i = 0; i < MAX_ENTITIES; ++i)
@@ -830,7 +867,7 @@ namespace IWXMVM::IW4
             Types::BoneData none{};
             none.id = -1;
             if (!Demo::IsActive() || entityId < 0 || static_cast<std::size_t>(entityId) >= MAX_ENTITIES ||
-                !Hooks::EditorRunsOnThisThread())
+                !Hooks::EditorRunsOnThisThread() || !Addresses::Ported::Scene)
                 return none;
 
             const auto entity = Addresses::Entities + static_cast<std::size_t>(entityId) * ENTITY_SIZE;
