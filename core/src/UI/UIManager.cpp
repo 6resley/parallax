@@ -268,6 +268,14 @@ namespace IWXMVM::UI
                                                                                          : InputRouting::Key::Other;
                     const bool reaches =
                         !(repeat && keysHeldBack[vk]) && InputRouting::KeyPressReachesGame(state, used, routed);
+                    // Escape with the editor hidden, in a demo, none of the game's menus nor its console open: out of
+                    // the demo, on a game whose own Escape doesn't do it (as STOP in the Film tab)
+                    if (routed == InputRouting::Key::Escape && !repeat && !state.editorShown && state.inDemo &&
+                        !gameTakesKeys && game->DoesEscapeLeaveDemoWhenHidden())
+                    {
+                        LOG_INFO("Escape with the editor hidden: leaving the demo");
+                        game->Disconnect();
+                    }
                     if (!repeat)
                         keysHeldBack[vk] = !reaches;
                     return reaches;

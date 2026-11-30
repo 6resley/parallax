@@ -192,6 +192,13 @@ namespace IWXMVM
             return IsConsoleOpen();
         }
 
+        // Whether Escape pressed in a demo while the editor is hidden leaves the demo (Disconnect), where the game has
+        // no demo menu of its own to open with it (MW2)
+        virtual bool DoesEscapeLeaveDemoWhenHidden()
+        {
+            return false;
+        }
+
         // Whether the game's Escape in a demo opens its own demo menu rather than ending the demo; then it reaches the
         // game while the editor is hidden (UI::InputRouting)
         virtual bool DoesEscapeOpenDemoMenu()

@@ -321,6 +321,15 @@ namespace IWXMVM::IW4
             return (Structures::GetClientUIActive()->keyCatchers & Structures::KEYCATCH_CONSOLE) != 0;
         }
 
+        // With the editor hidden (F1) Escape leaves the demo, as STOP in the Film tab does: hidden, there was no way
+        // out of a demo but the console (the owner was stuck in one, 2026-11-29). The 64-bit game's own Escape does
+        // nothing in a demo (tried with the key let through, 2026-11-30), so the editor leaves it itself. Shown,
+        // Escape stays the editor's.
+        bool DoesEscapeLeaveDemoWhenHidden() final
+        {
+            return true;
+        }
+
         void Quit() final
         {
             Functions::Cbuf_AddText("quit");
