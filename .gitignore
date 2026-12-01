@@ -7,3 +7,6 @@ __pycache__/
 
 /t6/tools/animations/build/
 /t6/tools/animations/*.bin
+
+# packages made for handing the editor on (built files, not source)
+/dist/
