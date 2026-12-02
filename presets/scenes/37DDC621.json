@@ -1,0 +1,292 @@
+{
+    "actors": [
+        {
+            "attachment": {
+                "actor": -1,
+                "kind": 0,
+                "offset": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "player": 0,
+                "tag": "tag_origin",
+                "yaw": 0.0
+            },
+            "attachments": [],
+            "autoTransitions": true,
+            "camo": 6,
+            "character": "map/mp_body_op_sniper_ghillie_desert",
+            "clips": [],
+            "events": [],
+            "face": 0,
+            "faceClips": [],
+            "facePaint": 0,
+            "facesPath": true,
+            "followGround": false,
+            "hidden": true,
+            "keys": [],
+            "locomotion": 1,
+            "models": [
+                "mp_body_op_sniper_ghillie_desert",
+                "head_op_sniper_ghillie_desert"
+            ],
+            "movement": 0,
+            "movementSet": 0,
+            "name": "Actor 1",
+            "path": [],
+            "pathSpeed": 94.0,
+            "pose": [
+                {
+                    "bone": "j_hip_le",
+                    "keys": [
+                        {
+                            "angles": [
+                                0.0,
+                                0.0,
+                                47.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_hip_ri",
+                    "keys": [
+                        {
+                            "angles": [
+                                -18.0,
+                                17.0,
+                                74.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_knee_le",
+                    "keys": [
+                        {
+                            "angles": [
+                                0.0,
+                                0.0,
+                                -49.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_knee_ri",
+                    "keys": [
+                        {
+                            "angles": [
+                                0.0,
+                                0.0,
+                                -88.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_spinelower",
+                    "keys": [
+                        {
+                            "angles": [
+                                0.0,
+                                0.0,
+                                -12.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_shoulder_le",
+                    "keys": [
+                        {
+                            "angles": [
+                                0.0,
+                                -4.0,
+                                48.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_shoulder_ri",
+                    "keys": [
+                        {
+                            "angles": [
+                                -14.0,
+                                -6.0,
+                                23.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_elbow_le",
+                    "keys": [
+                        {
+                            "angles": [
+                                114.0,
+                                1.0,
+                                -4.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_elbow_ri",
+                    "keys": [
+                        {
+                            "angles": [
+                                62.0,
+                                26.0,
+                                4.0
+                            ],
+                            "tick": 0
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_head",
+                    "keys": [
+                        {
+                            "angles": [
+                                40.0,
+                                -9.0,
+                                0.0
+                            ],
+                            "tick": 147750
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_neck",
+                    "keys": [
+                        {
+                            "angles": [
+                                -54.0,
+                                13.0,
+                                1.0
+                            ],
+                            "tick": 147750
+                        }
+                    ]
+                },
+                {
+                    "bone": "j_ankle_le",
+                    "keys": [
+                        {
+                            "angles": [
+                                0.0,
+                                0.0,
+                                -30.0
+                            ],
+                            "tick": 147750
+                        }
+                    ]
+                }
+            ],
+            "position": [
+                107.65242004394531,
+                -2996.22265625,
+                420.2489318847656
+            ],
+            "props": [],
+            "shootAt": -1,
+            "stance": 0,
+            "stowedAttachments": [],
+            "stowedCamo": 0,
+            "stowedWeapon": "",
+            "weapon": "",
+            "yaw": 22.136640548706055
+        },
+        {
+            "attachment": {
+                "actor": -1,
+                "kind": 0,
+                "offset": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "player": 0,
+                "tag": "tag_origin",
+                "yaw": 0.0
+            },
+            "attachments": [],
+            "autoTransitions": true,
+            "camo": 6,
+            "character": "map/mp_body_op_sniper_ghillie_desert",
+            "clips": [
+                {
+                    "animation": "pb_runjump_takeoff",
+                    "blendIn": 250,
+                    "chain": 0,
+                    "direction": 0,
+                    "length": 900,
+                    "loop": false,
+                    "moves": true,
+                    "notetrackShots": true,
+                    "notetrackSounds": true,
+                    "offset": 0.0,
+                    "picked": true,
+                    "rootMotion": true,
+                    "speed": 1.0,
+                    "start": 120791,
+                    "walkSpeed": 0.0
+                }
+            ],
+            "events": [],
+            "face": 0,
+            "faceClips": [],
+            "facePaint": 0,
+            "facesPath": true,
+            "followGround": true,
+            "hidden": false,
+            "keys": [],
+            "locomotion": 1,
+            "models": [
+                "mp_body_op_sniper_ghillie_desert",
+                "head_op_sniper_ghillie_desert"
+            ],
+            "movement": 0,
+            "movementSet": 0,
+            "name": "Actor 2",
+            "path": [],
+            "pathSpeed": 94.0,
+            "position": [
+                120.20792388916016,
+                -2994.83740234375,
+                448.125
+            ],
+            "props": [],
+            "shootAt": -1,
+            "stance": 0,
+            "stowedAttachments": [],
+            "stowedCamo": 0,
+            "stowedWeapon": "",
+            "weapon": "cheytac_mp",
+            "yaw": -17.140533447265625
+        }
+    ],
+    "demo": "auto_1795707044",
+    "pack": "",
+    "players": {
+        "all": {
+            "weaponRules": []
+        },
+        "deathForAll": "",
+        "playerDeaths": {},
+        "players": {},
+        "teamDeaths": {},
+        "teams": {}
+    }
+}

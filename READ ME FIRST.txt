@@ -1,0 +1,78 @@
+IW4iris - a movie editor inside Modern Warfare 2 (2009) on IW4x
+================================================================
+
+RULES
+-----
+* Demos, private matches you host yourself, and the menu ONLY.
+  Never join a public lobby or someone else's server with it loaded.
+* Test build, made and tried on one PC. Expect rough edges.
+
+
+WHAT YOU NEED
+-------------
+1. Modern Warfare 2 with the IW4x client, up to date (the 64-bit iw4x.exe).
+2. "DirectX End-User Runtime (June 2010)" from Microsoft's website.
+3. "Microsoft Visual C++ 2015-2022 Redistributable (x64)" from Microsoft's website.
+4. Only for recording video: ffmpeg.exe copied into the MW2 folder (next to iw4x.exe).
+
+The characters, guns, animations and effects are the ones in your own copy of the
+game. None of them are in this folder.
+
+
+HOW TO USE IT
+-------------
+1. Keep this whole folder together, anywhere you like (Desktop is fine).
+2. Start MW2 through IW4x and wait at the main menu.
+3. Double-click "Load IW4iris.bat".
+   A black window says "Loaded IW4iris into the game." Press a key to close it.
+4. Go back to the game. The editor is over the menu.
+      F1      hides / shows the editor
+      Film    tab: pick a demo and press PLAY
+      Cam     tab: cameras and camera paths
+      Element tab: sun, fog, colour, effects
+      Cast    tab: characters you place in the film
+      Rec     tab: recording
+5. To leave a demo: STOP next to its name in the Film tab,
+   or hide the editor with F1 and press Escape.
+6. You have to do step 3 again every time you start the game.
+
+The first time, the libraries have no pictures (grey tiles with names). The editor
+takes its own pictures on your PC; they are kept in <MW2 folder>\iris\thumbs.
+
+
+IF THE GAME CLOSES THE MOMENT THE EDITOR LOADS
+----------------------------------------------
+That is most likely your antivirus, not a crash. The editor works by loading
+itself into the running game, and antivirus programs treat that as suspicious.
+Microsoft Defender has closed the game and removed iw4x.exe over it, under the
+name "Behavior:Win32/DefenseEvasion.A!ml".
+
+Whether to allow it is your decision. If you do:
+   Start menu > Windows Security > Virus & threat protection > Protection history
+   > the newest entry naming iw4x.exe > Actions > Restore, and "Allow on device".
+
+
+IF THE LOADER SAYS IT IS THE WRONG GAME
+---------------------------------------
+The editor is fitted to one exact iw4x.exe. If IW4x replaces that file in an
+update, the editor has to be updated too. Ask whoever gave you this.
+
+
+THE "presets" FOLDER (optional)
+-------------------------------
+Settings and saved work from the PC this was made on.
+   presets\config.json   the editor's settings and saved character looks
+   presets\scenes        placed characters, one file per demo
+   presets\keyframes     camera paths, one file per demo
+To use them, copy what is inside "presets" into <MW2 folder>\iris\
+(start the editor once first, so that folder exists). Scenes and camera paths
+belong to a demo by its name, so they only show up if you have the same demo.
+
+
+SOURCE CODE AND LICENCE
+-----------------------
+IW4iris is free software under the GNU General Public License v3 (LICENSE.txt).
+Its source code is in IW4iris-source.zip (the third-party libraries it builds
+with are named, with their versions, in the .gitmodules file inside).
+Built on IWXMVM (github.com/reallyluckyy/IWXMVM), Iris Studio
+(github.com/yerbisonline/IrisStudio) and T6Iris (github.com/SonderEnterprises/T6Iris).

@@ -1,0 +1,272 @@
+{
+    "boneCamera": {
+        "bone": "tag_eye",
+        "fov": 90.0,
+        "id": 0,
+        "offset": [
+            0.0,
+            0.0,
+            0.0
+        ],
+        "rotation": [
+            0.0,
+            0.0,
+            0.0
+        ],
+        "showBone": true,
+        "steady": 0.0,
+        "target": "player",
+        "turn": "Bone"
+    },
+    "demo": "auto_1795707044",
+    "effects": {
+        "cameraShake": {
+            "enabled": false,
+            "intensity": 1.0,
+            "position": 1.0,
+            "rotation": 1.0,
+            "speed": 1.0,
+            "style": "Handheld"
+        },
+        "depthOfField": {
+            "r_dof_bias": [
+                0.5
+            ],
+            "r_dof_enable": [
+                0.0
+            ],
+            "r_dof_farblur": [
+                1.7999999523162842
+            ],
+            "r_dof_farend": [
+                7000.0
+            ],
+            "r_dof_farstart": [
+                1000.0
+            ],
+            "r_dof_iris_aperture": [
+                2.799999952316284
+            ],
+            "r_dof_iris_bluramount": [
+                1.0
+            ],
+            "r_dof_iris_blurangle": [
+                0.0
+            ],
+            "r_dof_iris_blurcenterx": [
+                0.5
+            ],
+            "r_dof_iris_blurcentery": [
+                0.5
+            ],
+            "r_dof_iris_blurclearradius": [
+                0.10000000149011612
+            ],
+            "r_dof_iris_blurstrength": [
+                0.05000000074505806
+            ],
+            "r_dof_iris_blurtype": [
+                0.0
+            ],
+            "r_dof_iris_bokehblades": [
+                0.0
+            ],
+            "r_dof_iris_bokehhighlights": [
+                1.0
+            ],
+            "r_dof_iris_bokehsize": [
+                0.03999999910593033
+            ],
+            "r_dof_iris_focallength": [
+                50.0
+            ],
+            "r_dof_iris_focusdistance": [
+                300.0
+            ],
+            "r_dof_iris_focusmode": [
+                0.0
+            ],
+            "r_dof_iris_focuspointx": [
+                0.5
+            ],
+            "r_dof_iris_focuspointy": [
+                0.5
+            ],
+            "r_dof_iris_focussmoothing": [
+                0.30000001192092896
+            ],
+            "r_dof_nearblur": [
+                6.0
+            ],
+            "r_dof_nearend": [
+                60.0
+            ],
+            "r_dof_nearstart": [
+                10.0
+            ]
+        },
+        "lens": {
+            "chromatic": 0.0,
+            "circular": false,
+            "depthOfField": true,
+            "distortion": 0.0,
+            "enabled": false,
+            "fisheyeFov": 130.0,
+            "focalLength": 35.0,
+            "projection": "Rectilinear",
+            "setsFov": true,
+            "vignette": 0.0
+        },
+        "lensDirt": {
+            "amount": 1.0,
+            "blend": "Add",
+            "density": 0.5,
+            "enabled": false,
+            "flareLight": 1.0,
+            "flareSpread": 0.5,
+            "imagePath": "",
+            "imageRotation": 0.0,
+            "imageScale": 1.0,
+            "seed": 1,
+            "size": 1.0,
+            "softness": 0.5,
+            "spread": 0.5,
+            "style": "Grime",
+            "threshold": 0.6000000238418579,
+            "tint": [
+                1.0,
+                1.0,
+                1.0
+            ]
+        },
+        "lensFlare": {
+            "arcAmount": 0.4000000059604645,
+            "arcSize": 0.3499999940395355,
+            "arcs": 0,
+            "autoLights": 3,
+            "autoSeparation": 0.11999999731779099,
+            "autoThreshold": 0.8500000238418579,
+            "blurredByDepthOfField": false,
+            "color": [
+                1.0,
+                0.8500000238418579,
+                0.6499999761581421
+            ],
+            "enabled": false,
+            "flicker": 0.0,
+            "flickerSpeed": 8.0,
+            "ghostAmount": 0.3499999940395355,
+            "ghostRainbow": 0.5,
+            "ghostRing": 0.0,
+            "ghostShape": "Hexagon",
+            "ghostSize": 0.05999999865889549,
+            "ghostSpacing": 0.30000001192092896,
+            "ghosts": 6,
+            "glow": 0.6000000238418579,
+            "glowSize": 0.11999999731779099,
+            "halo": 0.0,
+            "haloCenter": 0.5,
+            "haloRadius": 0.3499999940395355,
+            "haloRainbow": 0.699999988079071,
+            "hideBehind": true,
+            "intensity": 1.0,
+            "maxDistance": 0.0,
+            "rayAmount": 0.6000000238418579,
+            "rayLength": 0.3499999940395355,
+            "rayRainbow": 0.0,
+            "rayRotation": 0.0,
+            "raySharpness": 0.6000000238418579,
+            "rays": 8,
+            "rotation": 0.0,
+            "sizeByDistance": 0.0,
+            "source": "Sun",
+            "spin": 0.0,
+            "streak": 0.0,
+            "streakColor": [
+                0.44999998807907104,
+                0.6499999761581421,
+                1.0
+            ],
+            "streakLength": 0.6000000238418579
+        },
+        "sky": {
+            "bottom": [
+                0.3199999928474426,
+                0.25999999046325684,
+                0.25999999046325684
+            ],
+            "brightness": 1.0,
+            "drift": 0.0,
+            "enabled": false,
+            "exposure": 0.0,
+            "feather": 1.5,
+            "haze": 0.0,
+            "hazeDistance": 6000.0,
+            "hazeStart": 500.0,
+            "horizon": 0.0,
+            "horizonColor": [
+                0.9200000166893005,
+                0.6800000071525574,
+                0.47999998927116394
+            ],
+            "horizonSoftness": 0.20000000298023224,
+            "imagePath": "",
+            "kind": "Image",
+            "lightBrightness": 0.4000000059604645,
+            "lightColor": 0.6000000238418579,
+            "mapping": "Panorama",
+            "matchLighting": false,
+            "opacity": 1.0,
+            "photoWidth": 120.0,
+            "rotation": 0.0,
+            "saturation": 1.0,
+            "tint": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "top": [
+                0.11999999731779099,
+                0.2800000011920929,
+                0.6200000047683716
+            ]
+        }
+    },
+    "game": "IW4",
+    "markers": [],
+    "properties": [
+        {
+            "keyframes": [
+                {
+                    "autoEaseIn": true,
+                    "autoEaseOut": true,
+                    "easeIn": 0.30000001192092896,
+                    "easeOut": 0.30000001192092896,
+                    "tick": 120791,
+                    "value": {
+                        "type": "CameraData",
+                        "values": [
+                            276.31787109375,
+                            -3064.430908203125,
+                            285.3902893066406,
+                            -43.9575080871582,
+                            165.1609649658203,
+                            0.0,
+                            80.69094848632813
+                        ]
+                    }
+                }
+            ],
+            "property": "CampathCamera"
+        }
+    ],
+    "tracking": {
+        "flare": {
+            "kind": "none"
+        },
+        "flareLight": "Sun",
+        "focus": {
+            "kind": "none"
+        }
+    }
+}

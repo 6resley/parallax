@@ -1,0 +1,15 @@
+{
+    "actors": [],
+    "demo": "auto_1795305558",
+    "pack": "",
+    "players": {
+        "all": {
+            "weaponRules": []
+        },
+        "deathForAll": "",
+        "playerDeaths": {},
+        "players": {},
+        "teamDeaths": {},
+        "teams": {}
+    }
+}

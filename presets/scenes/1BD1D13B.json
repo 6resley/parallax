@@ -1,0 +1,83 @@
+{
+    "actors": [
+        {
+            "attachment": {
+                "actor": -1,
+                "kind": 0,
+                "offset": [
+                    0.0,
+                    0.0,
+                    0.0
+                ],
+                "player": 0,
+                "tag": "tag_origin",
+                "yaw": 0.0
+            },
+            "attachments": [],
+            "autoTransitions": true,
+            "camo": 0,
+            "character": "map/mp_body_op_sniper_ghillie_forest",
+            "clips": [
+                {
+                    "animation": "pb_stand_alert",
+                    "blendIn": 250,
+                    "chain": 0,
+                    "direction": 0,
+                    "length": 622982,
+                    "loop": true,
+                    "moves": true,
+                    "notetrackShots": true,
+                    "notetrackSounds": true,
+                    "offset": 0.0,
+                    "rootMotion": true,
+                    "speed": 1.0,
+                    "start": 46737,
+                    "walkSpeed": 0.0
+                }
+            ],
+            "events": [],
+            "face": 0,
+            "faceClips": [],
+            "facePaint": 0,
+            "facesPath": true,
+            "followGround": true,
+            "hidden": false,
+            "keys": [],
+            "locomotion": 1,
+            "models": [
+                "mp_body_op_sniper_ghillie_forest",
+                "head_op_sniper_ghillie_forest"
+            ],
+            "movement": 0,
+            "movementSet": 0,
+            "name": "Actor 1",
+            "path": [],
+            "pathSpeed": 94.0,
+            "position": [
+                62.12298583984375,
+                -2931.8671875,
+                432.125
+            ],
+            "props": [],
+            "shootAt": -1,
+            "stance": 0,
+            "stowedAttachments": [],
+            "stowedCamo": 0,
+            "stowedWeapon": "",
+            "weapon": "",
+            "yaw": 141.3565673828125
+        }
+    ],
+    "demo": "auto_1795704472",
+    "pack": "",
+    "players": {
+        "all": {
+            "weaponRules": []
+        },
+        "deathForAll": "",
+        "playerDeaths": {},
+        "players": {},
+        "teamDeaths": {},
+        "teams": {}
+    }
+}

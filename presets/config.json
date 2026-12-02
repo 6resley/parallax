@@ -1,0 +1,133 @@
+{
+    "keybinds":  [
+
+                 ],
+    "keybindsVersion":  3,
+    "preferences":  {
+                        "actorPresets":  {
+                                             "looks":  {
+                                                           "sitting":  {
+                                                                           "attachments":  [
+
+                                                                                           ],
+                                                                           "camo":  6,
+                                                                           "character":  "map/mp_body_op_sniper_ghillie_desert",
+                                                                           "facePaint":  0,
+                                                                           "models":  [
+                                                                                          "mp_body_op_sniper_ghillie_desert",
+                                                                                          "head_op_sniper_ghillie_desert"
+                                                                                      ],
+                                                                           "props":  [
+
+                                                                                     ],
+                                                                           "stowedAttachments":  [
+
+                                                                                                 ],
+                                                                           "stowedCamo":  0,
+                                                                           "stowedWeapon":  "",
+                                                                           "weapon":  ""
+                                                                       }
+                                                       }
+                                         },
+                        "actorsAdvanced":  [
+                                               "look",
+                                               "movement"
+                                           ],
+                        "additionalDemoSearchDirectories":  [
+
+                                                            ],
+                        "appearance":  {
+                                           "borders":  false,
+                                           "customAccent":  0,
+                                           "customBackground":  0,
+                                           "customText":  16777215,
+                                           "font":  "Segoe UI",
+                                           "glass":  false,
+                                           "glassBase":  0,
+                                           "glassColor":  0,
+                                           "rounding":  0.10000000149011612,
+                                           "spacing":  1,
+                                           "version":  3,
+                                           "wallpaper":  ""
+                                       },
+                        "autoEase":  {
+                                         "end":  0.30000001192092896,
+                                         "nodes":  "FirstAndLast",
+                                         "on":  true,
+                                         "start":  0.30000001192092896
+                                     },
+                        "captureOutputDirectory":  "",
+                        "developerTools":  false,
+                        "favoriteActorAnimations":  [
+
+                                                    ],
+                        "favoriteCharacters":  [
+
+                                               ],
+                        "favoriteDeathAnimations":  [
+
+                                                    ],
+                        "favoriteEffects":  [
+
+                                            ],
+                        "freecamMouseSpeed":  0.10000000149011612,
+                        "freecamSpeed":  300.0,
+                        "gameMod":  "",
+                        "gettingStarted":  {
+                                               "done":  [
+                                                            "loadDemo",
+                                                            "addNodes",
+                                                            "record"
+                                                        ],
+                                               "hidden":  false
+                                           },
+                        "hiddenMapEffects":  {
+
+                                             },
+                        "layout":  {
+                                       "panel":  30.33333396911621,
+                                       "timeline":  15.375,
+                                       "timelineWithGraph":  25.0
+                                   },
+                        "lookSectionsOpen":  [
+
+                                             ],
+                        "orbitMoveSpeed":  0.30000001192092896,
+                        "orbitRotationSpeed":  0.15000000596046448,
+                        "orbitZoomSpeed":  0.800000011920929,
+                        "palette":  "slate",
+                        "panelSectionsClosed":  [
+                                                    "campath"
+                                                ],
+                        "quality":  {
+
+                                    },
+                        "recentActorAnimations":  [
+                                                      "pb_runjump_takeoff",
+                                                      "pb_death_run_stumble",
+                                                      "pb_crouch_death_headshot_front"
+                                                  ],
+                        "recentEffects":  [
+
+                                          ],
+                        "recentProps":  [
+
+                                        ],
+                        "recentVisualPresets":  [
+
+                                                ],
+                        "reloadProfiles":  {
+
+                                           },
+                        "showActorPaths":  true,
+                        "showActorRings":  true,
+                        "showCampath":  true,
+                        "showKeybindHints":  true,
+                        "showSafeFrames":  false,
+                        "uiScale":  0.75,
+                        "viewLines":  {
+                                          "strength":  1.0,
+                                          "width":  2.0
+                                      }
+                    }
+}
