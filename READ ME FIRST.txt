@@ -40,6 +40,17 @@ The first time, the libraries have no pictures (grey tiles with names). The edit
 takes its own pictures on your PC; they are kept in <MW2 folder>\iris\thumbs.
 
 
+GREEN SCREEN AND DEPTH
+----------------------
+Rec tab > Record: "Multi-pass streams" > add a "Green screen" stream.
+* Load the editor at the main menu, before playing a demo (step 2 and 3 above).
+* With the game's anti-aliasing on, the Green screen works but the Depth stream
+  does not. For Depth: open the console at the main menu, type  r_aaSamples 1 ,
+  then close the game and start it again.
+* Smoke and glows of the map still show on the green. Console:  fx_draw 0  hides them
+  (and the characters' muzzle flashes with them).
+
+
 IF THE GAME CLOSES THE MOMENT THE EDITOR LOADS
 ----------------------------------------------
 That is most likely your antivirus, not a crash. The editor works by loading
